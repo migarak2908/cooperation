@@ -29,7 +29,7 @@ batch of them at a time, all reading the population as it was before the batch)
 x replaced by offspring as follows
 Payoff_x is determined by single interaction with random member z of population (z != x)
 Payoff_x is compared to Payoff_y of another randomly chosen member y (y != x, y's partner != y)
-w = (P_y - P_x) / alpha - clip to [0, 1]
+w = K (P_y - P_x) / alpha - clip to [0, 1], K = selection strength (--selection)
 alpha = largest possible payoff difference
 
 offspring replacing x has y as parent with w prob, else has x as parent with 1-w prob
@@ -85,7 +85,7 @@ def summarise(pop, x_max, u_edges, v_edges):
 
 
 def main_sim(key, alpha, sigma, mu, pop0, prm, x_max, n_records, record_every, update_fraction, rho=0.0,
-             record="full"):
+             record="full", selection=1.0):
     # record "full": (history (n_records, N, TRAITS), final population)
     # record "summary": (dict of summaries, each with a leading n_records axis, final population)
     N = pop0.shape[0]
@@ -103,7 +103,7 @@ def main_sim(key, alpha, sigma, mu, pop0, prm, x_max, n_records, record_every, u
         pj = other(k3, N, pi)                # pi's partner
         Px = P(pop[i], pop[j], prm)
         Py = P(pop[pi], pop[pj], prm)
-        w = jnp.clip((Py - Px) / alpha, 0.0, 1.0)
+        w = jnp.clip(selection * (Py - Px) / alpha, 0.0, 1.0)
         copy = jax.random.uniform(k4, (batch,)) < w
         child = jnp.where(copy[:, None], pop[pi], pop[i])
         # with prob mu both goods mutate in one event, sd sigma each, correlation rho
@@ -150,6 +150,8 @@ if __name__ == "__main__":
     ap.add_argument("--mutation-prob", type=float, default=MUTATION_PROB)
     ap.add_argument("--mutation-std", type=float, default=MUTATION_STD)
     ap.add_argument("--rho", type=float, default=0.0, help="correlation of the two goods' mutation steps")
+    ap.add_argument("--selection", type=float, default=1.0,
+                    help="selection strength K: copy with probability clip(K (P_y - P_x) / alpha, 0, 1)")
     ap.add_argument("--pop-size", type=int, default=POP_SIZE)
     ap.add_argument("--record-every", type=int, default=RECORD_EVERY)
     ap.add_argument("--update-fraction", type=float, default=UPDATE_FRACTION)
@@ -191,14 +193,14 @@ if __name__ == "__main__":
     print(f"alpha = {alpha:.4f}")
 
     sim = lambda k, p0: main_sim(k, alpha, args.mutation_std, args.mutation_prob, p0, prm, X_MAX, n_records,
-                                 args.record_every, args.update_fraction, args.rho, args.record)
+                                 args.record_every, args.update_fraction, args.rho, args.record, args.selection)
     out, final = jax.jit(jax.vmap(sim))(keys, pop0)
 
     squeeze = (lambda a: np.asarray(a)[0]) if R == 1 else np.asarray     # one replicate: no replicate axis
     data = {"history": squeeze(out)} if args.record == "full" else {k: squeeze(a) for k, a in out.items()}
     u_edges, v_edges = hist_edges(X_MAX)
     np.savez(args.out, **data, pop0=squeeze(pop0), final=squeeze(final), alpha=alpha,
-             record_every=args.record_every, update_fraction=args.update_fraction, x_max=X_MAX, rho=args.rho,
+             record_every=args.record_every, update_fraction=args.update_fraction, x_max=X_MAX, rho=args.rho, selection=args.selection,
              **prm, generations=args.generations, start=np.array(args.start), start_sd=args.start_sd,
              start_rho=args.start_rho, mutation_prob=args.mutation_prob, mutation_std=args.mutation_std,
              pop_size=args.pop_size, replicates=R, record=args.record, seed=args.seed,
