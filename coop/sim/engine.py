@@ -1,5 +1,5 @@
-# Two-good adaptive dynamics with repeated branching, for any payoff model (coop/models.py) over any
-# sweep (coop/sweeps.py). Knows nothing about a particular model: gradients, Hessians and Jacobians
+# Two-good adaptive dynamics with repeated branching, for any payoff model (coop/sim/models.py) over any
+# sweep (coop/sim/sweeps.py). Knows nothing about a particular model: gradients, Hessians and Jacobians
 # all come from jax applied to the model's payoff.
 #
 # Each run (one parameter point and one start) is advanced `chunk` steps at a time. After each chunk:
@@ -16,7 +16,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from coop import sweeps
+from coop.sim import sweeps
 
 
 @dataclass

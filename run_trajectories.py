@@ -28,8 +28,9 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize, to_rgb
 from matplotlib.lines import Line2D
 
-from coop import engine, models, plots, sweeps
-from coop.plots import LEAN, lean
+from coop.sim import engine, models, sweeps
+from coop.analysis import plots
+from coop.analysis.plots import LEAN, lean
 from run_simulation import settings_for
 
 # DHK's ESS point B, converted to the quadratic model; the benefit stays flat past its peak

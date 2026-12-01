@@ -1,7 +1,7 @@
 # Paper figure: specialisation of individuals (a) and of the population (b) over (p, q), for one
 # (b1', b2') panel of a p_q_near_one results file, with q = p and q = (p + 1)/2; the predicted
 # division-of-labour region is between them for p < 1 (orange lines). Values are
-# coop.schemes.individual / population, averaged over starts as in run_analysis.py.
+# coop.analysis.schemes.individual / population, averaged over starts as in run_analysis.py.
 # Saves pq_specialisation_<tag>.pdf/.png next to the results file.
 #
 # Usage:  python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5
@@ -17,8 +17,8 @@ from matplotlib.colors import LinearSegmentedColormap
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from style import DOUBLE, letter, plt
-from coop import results, schemes
-from coop.plots import NAN_COLOUR
+from coop.analysis import results, schemes
+from coop.analysis.plots import NAN_COLOUR
 from run_analysis import average_over_starts, describe, keep_starts, parse_values
 
 SEQ = LinearSegmentedColormap.from_list("seq", ["#f7f5ef", "#c5ddd4", "#7fb3a6", "#4a8f82"])

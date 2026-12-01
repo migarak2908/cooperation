@@ -10,7 +10,7 @@ from matplotlib.lines import Line2D
 from matplotlib.collections import LineCollection
 from matplotlib.patches import Patch, Rectangle
 
-from coop import references
+from coop.analysis import references
 
 OTHER_COLOUR = "#9e9e9e"
 GOOD_COLOURS = ["#378ADD", "#E24B4A"]   # good 1 blue, good 2 red, in every figure
@@ -269,7 +269,7 @@ def mark_unknown(ax, X, Y, mask):
 
 
 def plot_layers(layer, r, lines, filename, panel_titles):
-    # layer: coop.layers.layers(r); lines: reference lines (references.layer_lines); panel_titles: {(i, j): title}.
+    # layer: coop.analysis.layers.layers(r); lines: reference lines (references.layer_lines); panel_titles: {(i, j): title}.
     # Drawn and saved inside rc_context, as the hatch colour is read when the figure is drawn
     with plt.rc_context({"hatch.color": LAYER_LINE_COLOUR}):
         fig = plt.figure(figsize=figure_size(r))

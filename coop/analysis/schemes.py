@@ -10,7 +10,7 @@
 
 import numpy as np
 
-from coop import references
+from coop.analysis import references
 
 LABEL_SHARE_MIN = 0.01               # a group counts if its (rounded) share is above this
 RARE_FRAC = 0.003                    # labels on fewer than 0.3% of all grid points are rare

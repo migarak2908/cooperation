@@ -12,7 +12,7 @@
 
 import numpy as np
 
-from coop.schemes import counted_groups, individual, state
+from coop.analysis.schemes import counted_groups, individual, state
 
 EDGE = 0.01                          # defection: m < EDGE top; full: m > (1 - EDGE) top
 SAME_TOTAL = 0.05                    # group totals within SAME_TOTAL top of each other are the same

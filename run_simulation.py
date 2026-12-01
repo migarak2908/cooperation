@@ -1,8 +1,8 @@
-# Runs a simulation: a payoff model (coop/models.py) over a parameter sweep (coop/sweeps.py) with
-# the engine (coop/engine.py), and saves the final state of every run to results_<tag>.npz for
+# Runs a simulation: a payoff model (coop/sim/models.py) over a parameter sweep (coop/sim/sweeps.py) with
+# the engine (coop/sim/engine.py), and saves the final state of every run to results_<tag>.npz for
 # run_analysis.py. If that file already exists it is loaded instead. See USAGE.md for what to run.
 #
-# Settings come from, in increasing priority: the engine defaults (Settings in coop/engine.py), the
+# Settings come from, in increasing priority: the engine defaults (Settings in coop/sim/engine.py), the
 # model's, the sweep's, and the command line.
 #
 # Usage:  python run_simulation.py --model quadratic --n 10               (quick test)
@@ -22,7 +22,8 @@ from dataclasses import asdict, replace
 import numpy as np
 import jax
 
-from coop import engine, models, results, sweeps
+from coop.sim import engine, models, sweeps
+from coop.analysis import results
 
 GRID_N = 100                         # grid size per axis
 

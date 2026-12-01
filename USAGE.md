@@ -67,7 +67,7 @@ with the power mean `M_r(a, b) = ((a^r + b^r) / 2)^(1/r)`.
 `--values NAME=V1,V2,...` replaces a sweep's panel values (repeat it for the other panel parameter),
 e.g. `--sweep p_q_quadratic --values b1=1.2,1.6 --values b2=0.7`. The new values go into the file
 name (`..._p_q_quadratic_b1-1.2-1.6_b2-0.7_n100_...`), so runs with different values never overwrite
-each other. Grid ranges are changed in `coop/sweeps.py`.
+each other. Grid ranges are changed in `coop/sim/sweeps.py`.
 
 Each run starts from one of four corners, `(lo, lo)`, `(lo, hi)`, `(hi, lo)`, `(hi, hi)`, so every
 grid point is run four times. `--start X1,X2` (repeatable) replaces the four corners with the given start(s) at every grid point,
@@ -85,7 +85,7 @@ the results file, so `run_analysis.py --starts` indexes them (0, 1, ... in the o
 
 `--x-max`, `--x-min`, `--max-dt`, `--max-steps`, `--tol`, `--start` and `--x64` override the settings for one
 run. Everything else (time step, chunk size, batch sizes, split and merge distances, …) is in
-`Settings` in `coop/engine.py`. Priority, lowest first: `Settings` defaults → the model's defaults →
+`Settings` in `coop/sim/engine.py`. Priority, lowest first: `Settings` defaults → the model's defaults →
 the sweep's → the command line.
 
 ### What it prints and saves
@@ -151,14 +151,14 @@ A scale scheme gives one figure, `<scheme>_<tag>.png`, averaged over starts. It 
 
 ### Layers (`--layers`)
 
-`python run_analysis.py RESULTS.npz --layers` draws `layers_<tag>.png` for the quadratic `b1_b2` sweep: total investment, specialisation and branching in one figure. It uses the two balanced starts, 0 = (lo, lo) and 3 = (hi, hi), and stops if the file doesn't have them (so not with `--start` or `--starts`). With each counted group's share f, total t = x1 + x2, lean L = (x1 − x2)/t, and top = 2 `x_max`; tolerances `EDGE = 0.01`, `SAME_TOTAL = 0.05` and `LEAN_TOL = 0.02` are at the top of `coop/layers.py`.
+`python run_analysis.py RESULTS.npz --layers` draws `layers_<tag>.png` for the quadratic `b1_b2` sweep: total investment, specialisation and branching in one figure. It uses the two balanced starts, 0 = (lo, lo) and 3 = (hi, hi), and stops if the file doesn't have them (so not with `--start` or `--starts`). With each counted group's share f, total t = x1 + x2, lean L = (x1 − x2)/t, and top = 2 `x_max`; tolerances `EDGE = 0.01`, `SAME_TOTAL = 0.05` and `LEAN_TOL = 0.02` are at the top of `coop/analysis/layers.py`.
 
 - **Layer 1, total investment (region colour).** Per run, the share-weighted mean total m is defection (m < EDGE·top), full (m > (1 − EDGE)·top) or in between. A grid point takes that label if both starts agree, `bistable` if one is defection and the other full, and `start-dependent` otherwise. Colours: defection white with a thin grey outline, bistable light grey, full mid grey, start-dependent white with a grey "?" in each region.
 - **Layer 2, specialisation (in-between points only).** The `individual` measure, Σ f\|x1 − x2\| / Σ f t over counted groups, averaged over the two starts (so groups that invest nothing don't count as balanced), on a scale from cream (0: every individual invests equally in both goods) to mid teal (1: in one good only), as in the individual-specialisation figures, with the colour bar "individual specialisation".
 - **Layer 3, branching (outline and pattern).** A point is branched if both starts end with two or more counted groups; branched regions get a thin black outline. Inside, judged on start 0 (`mixed` if the starts disagree): `///` between goods (group totals within SAME_TOTAL·top, and groups leaning to opposite goods by more than LEAN_TOL), `..` in total (totals differ by more than SAME_TOTAL·top, and no two groups lean to opposite goods), `///..` mixed (anything else), and `xx` on top where either start has three or more groups.
 - Patterns, the outline and the reference lines are black; every region is light enough to show them. Reference lines: b2′ = b1′ − 1/2 for b1′ ≥ 1.5, dashed (x* = 0.25: full specialisation possible above); b2′ = 1, dotted; b2′ = 1/2, dash-dot.
 - Each panel title adds the predicted outcome from p and q: DHK (p = q = 1), specialists (q < p), division of labour (p < q < (p + 1)/2), otherwise generalists.
-- One legend row under the panels, three blocks showing only entries that occur: Total investment (defection, bistable, full investment; the colour bar covers in between), Branching (outline = branched, `///` between goods, `..` in total; mixed and three-group patterns are drawn but not listed), and Reference lines. A caption under it explains overlapping patterns and the lighter shade below the dashed line (`LAYERS_CAPTION` in `coop/plots.py`).
+- One legend row under the panels, three blocks showing only entries that occur: Total investment (defection, bistable, full investment; the colour bar covers in between), Branching (outline = branched, `///` between goods, `..` in total; mixed and three-group patterns are drawn but not listed), and Reference lines. A caption under it explains overlapping patterns and the lighter shade below the dashed line (`LAYERS_CAPTION` in `coop/analysis/plots.py`).
 
 It prints check cases, per panel the counts of each level and of branched points by kind (and with three or more groups), how many points change level or kind per panel with every tolerance halved and doubled, and the p = 1, q = 1 panel's mean specialisation over in-between points (about 0 from balanced starts).
 
@@ -246,10 +246,10 @@ They show their figures with `plt.show()`; on Colab put `%matplotlib inline` bef
 
 | To add | Where | How |
 |---|---|---|
-| a model | `coop/models.py` | write a function returning a `Model` (payoff, parameter names, checks, default sweep and settings) and add it to `MODELS`; options are its keyword arguments, listed in `OPTIONS` to get a command-line flag |
-| a sweep | `coop/sweeps.py` | add an entry to `SWEEPS`: two panel parameters with values, two grid parameters with an `Axis`, and which panel parameter runs down the figure |
-| a labelling scheme | `coop/schemes.py` | write a function `(xs, fs, r)` returning a name or number per run and add it to `SCHEMES` |
-| reference lines or a prediction | `coop/references.py` | add a branch for the model and grid to `lines` (and `compare`) |
+| a model | `coop/sim/models.py` | write a function returning a `Model` (payoff, parameter names, checks, default sweep and settings) and add it to `MODELS`; options are its keyword arguments, listed in `OPTIONS` to get a command-line flag |
+| a sweep | `coop/sim/sweeps.py` | add an entry to `SWEEPS`: two panel parameters with values, two grid parameters with an `Axis`, and which panel parameter runs down the figure |
+| a labelling scheme | `coop/analysis/schemes.py` | write a function `(xs, fs, r)` returning a name or number per run and add it to `SCHEMES` |
+| reference lines or a prediction | `coop/analysis/references.py` | add a branch for the model and grid to `lines` (and `compare`) |
 
 ## Layout
 
@@ -258,14 +258,16 @@ run_simulation.py       simulation entry point
 run_analysis.py         analysis entry point
 run_trajectories.py     a few runs over time (DHK Fig. 1 style)
 coop/
-  models.py             payoff models and their checks
-  sweeps.py             parameter sweeps
-  engine.py             the adaptive dynamics (Settings, simulate)
-  results.py            saving and loading results files
-  schemes.py            labelling schemes
-  references.py         theory: x*, reference lines, predictions
-  layers.py             the --layers figure's labels and checks
-  plots.py              figures
+  sim/                  running simulations (needs jax)
+    models.py           payoff models and their checks
+    sweeps.py           parameter sweeps
+    engine.py           the adaptive dynamics (Settings, simulate)
+  analysis/             reading, labelling and plotting results (numpy only)
+    results.py          saving and loading results files
+    schemes.py          labelling schemes
+    references.py       theory: x*, reference lines, predictions
+    layers.py           the --layers figure's labels and checks
+    plots.py            figures
 single_good/            the one-good scripts
 archive/                old scripts kept for reference
 ```

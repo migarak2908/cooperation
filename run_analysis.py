@@ -1,5 +1,5 @@
 # Labels and plots a results file from run_simulation.py, with one or more labelling schemes
-# (coop/schemes.py). Needs numpy, scipy and matplotlib only (no jax), so a results file from Colab
+# (coop/analysis/schemes.py). Needs numpy, scipy and matplotlib only (no jax), so a results file from Colab
 # can be analysed locally. Figures are saved to files, never shown. See USAGE.md for what to run.
 #
 # Usage:  python run_analysis.py                                  (newest results file, default scheme)
@@ -22,9 +22,9 @@ import argparse
 import warnings
 import numpy as np
 
-from coop import layers, plots, references, results, schemes
-from coop.results import panel_index, panel_value
-from coop.schemes import SCHEMES, RARE_FRAC
+from coop.analysis import layers, plots, references, results, schemes
+from coop.analysis.results import panel_index, panel_value
+from coop.analysis.schemes import SCHEMES, RARE_FRAC
 
 
 def default_schemes(r):

@@ -2,7 +2,7 @@ import argparse
 import numpy as np
 import jax
 import jax.numpy as jnp
-from coop.models import quadratic
+from coop.sim.models import quadratic
 
 
 POP_SIZE = 10_000

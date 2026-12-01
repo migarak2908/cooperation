@@ -7,7 +7,7 @@
 
 import numpy as np
 
-from coop.results import panel_index, panel_value
+from coop.analysis.results import panel_index, panel_value
 
 FLAT_REGION = (0.5, 1.0)             # quadratic with flat benefit: branching is permissible for b2' in this range
 
@@ -151,7 +151,7 @@ def compare_one_good_exp(labels, r, dhk=False):
     # exponential, p = q = 1 (one group per run, b = b', beta = beta'):
     #   b > beta, beta < 1:      ESS at x*;  b > beta, 1 < beta < 2: branching;  b > beta, beta > 2: up to the wall
     #   b < beta, beta < 2:      no investment;  b < beta, beta > 2: bistable
-    from coop.schemes import invested_threshold
+    from coop.analysis.schemes import invested_threshold
     y_axis, x_axis = r["grid_axes"]
     B, BETA = np.meshgrid(x_axis, y_axis)
     i, j = panel_index(r, p=1.0, q=1.0)
@@ -194,7 +194,7 @@ def compare_division_rule(labels, r, division=False):
     # away from its two boundary lines:
     #   q < p -> DC;  p < q < (p + 1)/2 -> DC and DC' (DC without division);  q > (p + 1)/2 -> CC (DD if x* is tiny)
     from collections import Counter
-    from coop.schemes import invested_threshold
+    from coop.analysis.schemes import invested_threshold
     q_axis, p_axis = r["grid_axes"]
     P, Q = np.meshgrid(p_axis, q_axis)                                    # (q, p)
     cell = max(p_axis[1] - p_axis[0], q_axis[1] - q_axis[0])
