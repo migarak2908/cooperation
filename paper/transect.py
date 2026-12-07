@@ -17,8 +17,9 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from style import DOUBLE, GREY, letter, plt
+from coop.analysis import individual
 
 VLINES = (0.6, 0.8)                # dashed vertical lines on the lean figure
 SCATTER_Q = (0.5, 0.7, 0.9)
@@ -28,14 +29,9 @@ FIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures")
 
 
 def load(name):
-    f = np.load(name)
-    if str(f["record"]) != "summary":
-        raise SystemExit(f"{name}: not a --record summary file")
-    d = {k: f[k] for k in ("final", "n_zero", "var_v")}
-    if d["final"].ndim == 2:                   # one replicate: no replicate axis, add it
-        d = {k: a[None] for k, a in d.items()}
-    d.update(name=name, q=float(f["q"]), record_every=int(f["record_every"]))
-    return d
+    d = individual.load(name, record="summary")
+    return dict(name=name, final=d["final"], n_zero=d["n_zero"], var_v=d["var_v"], q=float(d["q"]),
+                record_every=int(d["record_every"]))
 
 
 def load_dir(folder):

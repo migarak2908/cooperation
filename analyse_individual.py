@@ -1,38 +1,27 @@
-# Pilot runs from run_individual_sim.py --record summary --replicates R: a figure per file (one row per
-# replicate: u histogram, v histogram, var u and var v, fraction at the boundaries) and a table per file
-# saying in which direction each replicate split first.
-#
-#   python analyse_pilots.py pilot_*.npz --out-dir pilot_figs
-#
+# Figures from run_individual_sim.py files, saved in --out-dir under the file's name:
+#   --record full:     each good's investment distribution across generations (<name>.png, replicate
+#                      --replicate), and with --video every individual in the (x1, x2) plane (<name>.mp4)
+#   --record summary:  one row per replicate: u and v histograms, var u and var v, the fractions at 0 and
+#                      x_max (<name>.pdf), and a table of the direction in which each replicate split first
 # u = (x1 + x2)/sqrt(2) is total investment, v = (x1 - x2)/sqrt(2) allocation between the goods.
+#
+# Usage:  python analyse_individual.py individual_sim.npz [--video]
+#         python analyse_individual.py pilot_*.npz --out-dir pilot_figs
 
 import argparse
 import os
-import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
+import numpy as np
+
+from coop.analysis import individual
+from coop.analysis.individual import plt
 
 SPLIT_SD = 0.05            # a direction has split once its sd exceeds this
 BEFORE = 10                # records averaged for var_u / var_v
 
 
-def load(name):
-    f = np.load(name)
-    if str(f["record"]) != "summary":
-        raise SystemExit(f"{name}: not a --record summary file")
-    d = {k: f[k] for k in f.files}
-    if int(d["replicates"]) == 1:                                  # one replicate: no replicate axis, add it
-        for k in ("mean_u", "mean_v", "var_u", "var_v", "cov_uv", "n_zero", "n_max", "hist_u", "hist_v",
-                  "pop0", "final"):
-            d[k] = d[k][None]
-    d["gen"] = int(d["record_every"]) * np.arange(1, d["var_u"].shape[1] + 1)
-    return d
-
-
 def split(var_u, var_v, gen, threshold):
-    # (direction, generation, mean var_u/var_v over the BEFORE records before the split or the last BEFORE)
+    # (direction, generation, mean var_u/var_v over the BEFORE records before the split, or the last BEFORE)
     sd_u, sd_v = np.sqrt(var_u), np.sqrt(var_v)
     over = (sd_u > threshold) | (sd_v > threshold)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -44,9 +33,8 @@ def split(var_u, var_v, gen, threshold):
     return direction, gen[k], (np.nanmean(ratio[max(0, k - BEFORE):k]) if k else np.nan)
 
 
-def figure(d, filename, threshold):
-    R, gen, N, x_max = d["var_u"].shape[0], d["gen"], int(d["pop_size"]), float(d["x_max"])
-    step = int(d["record_every"])
+def summary_figure(d, gen, filename, threshold):
+    R, N, x_max, step = d["var_u"].shape[0], int(d["pop_size"]), float(d["x_max"]), int(d["record_every"])
     gen_edges = np.append(gen - step / 2, gen[-1] + step / 2)
     fig, axes = plt.subplots(R, 4, figsize=(16, 2.2 * R + 0.6), squeeze=False, sharex=True)
     for r in range(R):
@@ -77,26 +65,39 @@ def figure(d, filename, threshold):
     plt.close(fig)
 
 
-def table(d, threshold):
+def split_table(d, gen, threshold):
     x_max = float(d["x_max"])
     print(f"{'rep':>4} {'split':>10} {'generation':>11} {'var_u/var_v':>12} {'final at boundary':>18}")
     for r in range(d["var_u"].shape[0]):
-        direction, g, ratio = split(d["var_u"][r], d["var_v"][r], d["gen"], threshold)
-        final = d["final"][r]
-        boundary = ((final == 0) | (final == x_max)).any(1).mean()        # at 0 or x_max in either good
+        direction, g, ratio = split(d["var_u"][r], d["var_v"][r], gen, threshold)
+        boundary = ((d["final"][r] == 0) | (d["final"][r] == x_max)).any(1).mean()   # at 0 or x_max in either good
         print(f"{r:>4} {direction:>10} {'-' if g is None else g:>11} {ratio:>12.3g} {boundary:>18.3f}")
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="figures and split table for --record summary files")
+    ap = argparse.ArgumentParser(description="figures from run_individual_sim.py files")
     ap.add_argument("files", nargs="+")
     ap.add_argument("--out-dir", default=".")
-    ap.add_argument("--sd-threshold", type=float, default=SPLIT_SD, help="sd at which a direction counts as split")
+    ap.add_argument("--replicate", type=int, default=0, help="--record full: the replicate to plot")
+    ap.add_argument("--video", action="store_true", help="--record full: also an .mp4 of every individual")
+    ap.add_argument("--fps", type=int, default=25, help="--video: frames (records) per second")
+    ap.add_argument("--sd-threshold", type=float, default=SPLIT_SD, help="--record summary: sd at which a "
+                                                                          "direction counts as split")
     args = ap.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
     for name in args.files:
-        d = load(name)
-        out = os.path.join(args.out_dir, os.path.basename(name).replace(".npz", ".pdf"))
-        figure(d, out, args.sd_threshold)
-        print(f"\n{name} (rho = {float(d['rho']):g}, split at sd > {args.sd_threshold:g}) -> {out}")
-        table(d, args.sd_threshold)
+        d = individual.load(name)
+        out = os.path.join(args.out_dir, os.path.basename(name).removesuffix(".npz"))
+        every, x_max = int(d["record_every"]), float(d["x_max"])
+        if str(d["record"]) == "full":
+            if not 0 <= args.replicate < len(d["final"]):
+                raise SystemExit(f"{name}: --replicate {args.replicate}, but it has {len(d['final'])} replicate(s)")
+            history = np.concatenate([d["pop0"][args.replicate][None], d["history"][args.replicate]])   # generation 0 first
+            individual.plot_population(history, every, x_max, out + ".png")
+            if args.video:
+                individual.population_video(history, every, x_max, out + ".mp4", args.fps)
+        else:
+            gen = every * np.arange(1, d["var_u"].shape[1] + 1)
+            summary_figure(d, gen, out + ".pdf", args.sd_threshold)
+            print(f"\n{name} (rho = {float(d['rho']):g}, split at sd > {args.sd_threshold:g}) -> {out}.pdf")
+            split_table(d, gen, args.sd_threshold)

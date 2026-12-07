@@ -1,17 +1,15 @@
-# Results files: the final state of every run plus everything needed to read it, so the analysis
-# needs nothing from the simulation code (and no jax). Arrays are laid out
+# Results files from run_simulation.py: the final state of every run plus everything needed to read it,
+# so the analysis needs nothing from the simulation code (and no jax). Arrays are laid out
 # (start, panel a, panel b, grid row, grid column, ...); the rest is a JSON string under "meta".
 
-import glob
 import json
-import os
-import numpy as np
+import warnings
 
-PREFIX = "results_"
+import numpy as np
 
 
 def filename(tag):
-    return f"{PREFIX}{tag}.npz"
+    return f"results_{tag}.npz"
 
 
 def save(name, arrays, meta):
@@ -24,22 +22,16 @@ def read_meta(name):
         return json.loads(str(f["meta"]))
 
 
-def newest():
-    files = glob.glob(f"{PREFIX}*.npz")
-    if not files:
-        raise SystemExit(f"no {PREFIX}*.npz here: run run_simulation.py first")
-    return max(files, key=os.path.getmtime)
-
-
-def load(name=None):
+def load(name):
     # a results file as a dict r: its arrays, its meta fields, and
     #   params: {parameter: value at each (panel a, panel b, grid row, grid column)}
-    name = name or newest()
     with np.load(name) as f:
         r = {k: f[k] for k in f.files if k != "meta"}
         r.update(json.loads(str(f["meta"])))
     r["grid_axes"] = [np.array(axis) for axis in r["grid_axes"]]
-    r["params"] = param_grid(r)
+    (a, b), (y, x) = r["panel_names"], r["grid_names"]
+    A, B, Y, X = np.meshgrid(*r["panel_values"], *r["grid_axes"], indexing="ij")
+    r["params"] = {a: A, b: B, y: Y, x: X}
     print(f"loaded {name} ({r['model']} model, {r['sweep']} sweep)")
     not_converged = int((r["status"] == 2).sum())
     if not_converged:
@@ -48,22 +40,32 @@ def load(name=None):
     return r
 
 
-def param_grid(r):
-    (a, b), (y, x) = r["panel_names"], r["grid_names"]
-    (a_values, b_values), (y_axis, x_axis) = r["panel_values"], r["grid_axes"]
-    A, B, Y, X = np.meshgrid(a_values, b_values, y_axis, x_axis, indexing="ij")
-    return {a: A, b: B, y: Y, x: X}
-
-
-def panel_value(r, name, i, j):
-    # the value of a panel parameter in panel (i, j)
-    a, b = r["panel_names"]
-    return r["panel_values"][0][i] if name == a else r["panel_values"][1][j]
-
-
 def panel_index(r, **values):
     # (i, j) of the panel with these panel-parameter values, e.g. panel_index(r, p=1, q=1); None if absent
     (a, b), (a_values, b_values) = r["panel_names"], r["panel_values"]
     if set(values) != {a, b} or values[a] not in a_values or values[b] not in b_values:
         return None
     return a_values.index(values[a]), b_values.index(values[b])
+
+
+def keep_starts(r, indices):
+    # r with only the runs from these starts (indices into r["starts"]); every array's first axis is the
+    # start. Adds "_starts-0-3" to the tag, so to every figure name
+    n = len(r["starts"])
+    if not indices or any(not 0 <= s < n for s in indices):
+        raise SystemExit(f"--starts: indices 0 to {n - 1}, one per start: "
+                         + ", ".join(f"{s} = ({a:g}, {b:g})" for s, (a, b) in enumerate(r["starts"])))
+    for k, v in r.items():
+        if isinstance(v, np.ndarray) and v.ndim and v.shape[0] == n and k != "grid_axes":
+            r[k] = v[indices]
+    r["starts"] = [r["starts"][s] for s in indices]
+    r["tag"] += "_starts-" + "-".join(str(s) for s in indices)
+    print("using starts " + ", ".join(f"{s} = ({a:g}, {b:g})" for s, (a, b) in zip(indices, r["starts"])))
+    return r
+
+
+def average_over_starts(values):
+    # NaN only where every start is NaN (e.g. nobody invests from any start)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)                 # "Mean of empty slice"
+        return np.nanmean(values, axis=0)

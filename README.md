@@ -58,30 +58,31 @@ specialists for `q < p`, division of labour for `p < q < (p + 1)/2`, and general
 
 ## Running
 
-**See [USAGE.md](USAGE.md) for what to run for each model, sweep and option, and what each gives.**
-In short:
+**See [USAGE.md](USAGE.md) for every option.** In short:
 
 ```
-python run_simulation.py --model quadratic --n 10       # saves results_<tag>.npz
-python run_analysis.py results_<tag>.npz                # labels it and saves the figures
+python run_simulation.py --model quadratic --flat-benefit --sweep p_q_near_one   # adaptive dynamics: results_<tag>.npz
+python paper/pq_specialisation.py results_<tag>.npz --panel b2=1.5                # paper figure from it
+
+python run_individual_sim.py --replicates 3 --out sim.npz                          # individual-based: sim.npz
+python analyse_individual.py sim.npz                                               # its figures
 ```
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `run_simulation.py` | runs a model over a sweep and saves the final state of every run |
-| `run_analysis.py` | labels and plots a results file (no JAX needed) |
+| `run_simulation.py` | runs the adaptive dynamics for a model over a sweep and saves the final state of every run |
+| `run_individual_sim.py` | the individual-based simulation |
+| `analyse_individual.py` | figures from individual-based files (population over generations, video, pilot summaries) |
 | `coop/sim/models.py` | payoff models (quadratic, exponential) and their options |
 | `coop/sim/sweeps.py` | parameter sweeps: which parameters are panels and which form the grid |
 | `coop/sim/engine.py` | the adaptive dynamics, for any model and sweep |
 | `coop/analysis/results.py` | saving and loading results files |
-| `coop/analysis/schemes.py` | labelling schemes: what counts as cooperation |
-| `coop/analysis/references.py` | theory: `x*`, reference lines, analytic predictions |
-| `coop/analysis/layers.py` | the three-layer outcome figure (`run_analysis.py --layers`) |
-| `coop/analysis/plots.py` | figures |
-| `single_good/` | small self-contained one-good scripts (analytic phase diagram and simulations) |
-| `archive/two_good_integration_phase.py` | an early two-good version with exactly two groups per run (kept for reference) |
+| `coop/analysis/specialisation.py` | how specialised individuals and the population end up |
+| `coop/analysis/individual.py` | loading individual-based files, and their population plot and video |
+| `paper/` | the paper's figures, in one house style (`style.py`) |
+| `archive/` | code no longer in use: the full earlier analysis, the trajectory figures, one-good scripts |
 
 ### How the two-good simulation works
 
@@ -99,12 +100,17 @@ share and merges groups that come within `1e-3`. After each chunk:
 - a run that is **cycling** (large gradient, little net movement) has its time step halved; it
   grows back (up to `max_dt`) once the run moves normally
 
+With `--share-speed` each group moves at its share times its gradient instead of at its
+gradient; the cycling check is scaled to match.
+
 Gradients, Hessians and Jacobians come from JAX applied to the model's payoff, so a new model only
 needs its payoff function. Thousands of runs are advanced together with `jax.vmap` inside `jax.jit`.
 Traits are kept in `[x_min, x_max]` with `x_min > 0` because the power mean's gradient is infinite
 at 0 when `p < 1`.
 
 ## Checks and caveats
+
+The first two checks were made with the analysis now in `archive/`.
 
 - The one-good simulation matches the analytic regions at all 10,000 points of a
   100 × 100 grid, and the cooperator share matches `f` (e.g. 0.194 at `b1' = 1.5`,

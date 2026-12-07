@@ -207,4 +207,4 @@ if __name__ == "__main__":
              u_edges=u_edges, v_edges=v_edges)
     print(f"saved {args.out}")
     if args.record == "full" and R == 1:
-        print(f"next: python run_analysis.py {args.out}")
+        print(f"next: python analyse_individual.py {args.out}")

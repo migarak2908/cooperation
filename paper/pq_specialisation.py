@@ -1,7 +1,7 @@
 # Paper figure: specialisation of individuals (a) and of the population (b) over (p, q), for one
 # (b1', b2') panel of a p_q_near_one results file, with q = p and q = (p + 1)/2; the predicted
 # division-of-labour region is between them for p < 1 (orange lines). Values are
-# coop.analysis.schemes.individual / population, averaged over starts as in run_analysis.py.
+# coop.analysis.specialisation.individual / population, averaged over starts.
 # Saves pq_specialisation_<tag>.pdf/.png next to the results file.
 #
 # Usage:  python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5
@@ -17,12 +17,10 @@ from matplotlib.colors import LinearSegmentedColormap
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from style import DOUBLE, letter, plt
-from coop.analysis import results, schemes
-from coop.analysis.plots import NAN_COLOUR
-from run_analysis import average_over_starts, describe, keep_starts, parse_values
+from coop.analysis import results, specialisation
 
 SEQ = LinearSegmentedColormap.from_list("seq", ["#f7f5ef", "#c5ddd4", "#7fb3a6", "#4a8f82"])
-SEQ.set_bad(NAN_COLOUR)                                  # NaN: nobody invests
+SEQ.set_bad("#CFCFCF")                                   # NaN: nobody invests
 DOL = "#d9531e"
 HALO = [pe.withStroke(linewidth=2.2, foreground="white")]
 TICKS = [0.8, 0.9, 1.0, 1.1, 1.2]
@@ -40,7 +38,7 @@ def choose_panel(r, wanted):
         raise SystemExit(f"--panel: choose one panel, e.g. --panel {names[1]}={values[1][0]:g} ({options})")
     ij = results.panel_index(r, **wanted)
     if ij is None:
-        raise SystemExit(f"--panel: no panel with {describe(wanted)} ({options})")
+        raise SystemExit(f"--panel: no panel with {', '.join(f'{k} = {v:g}' for k, v in wanted.items())} ({options})")
     return ij
 
 
@@ -99,9 +97,11 @@ if __name__ == "__main__":
     if r["grid_names"] != ["q", "p"]:
         raise SystemExit(f"needs a (p, q) grid; this file's grid is {r['grid_names']}")
     if args.starts:
-        r = keep_starts(r, args.starts)
-    i, j = choose_panel(r, parse_values(args.panel) if args.panel else {})
-    maps = {key: average_over_starts(getattr(schemes, key)(r["xs"], r["fs"], r))[i, j] for key, _ in PANELS}
+        r = results.keep_starts(r, args.starts)
+    wanted = {k: float(v) for k, v in (item.split("=") for item in args.panel.split(",") if item)}
+    i, j = choose_panel(r, wanted)
+    maps = {key: results.average_over_starts(getattr(specialisation, key)(r["xs"], r["fs"], r))[i, j]
+            for key, _ in PANELS}
 
     (a, b), (a_values, b_values) = r["panel_names"], r["panel_values"]
     print(f"panel: {r['labels'][a]} = {a_values[i]:g}, {r['labels'][b]} = {b_values[j]:g}")

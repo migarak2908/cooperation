@@ -45,6 +45,7 @@ class Settings:
     saddle_tol: float = 1e-4         # Jacobian eigenvalues above this make a saddle (0 = neutral, as when p = q)
     cascade_dist: float = 0.05       # a group splits again only after moving this far from its last split
     cycle_ratio: float = 0.1         # cycling: net movement < this x (chunk * dt * gradient)
+    share_speed: bool = False        # groups move at speed share x gradient (cycling check scaled to match)
     x64: bool = False                # 32-bit gave identical labels and is much faster on GPU
 
     @property
@@ -93,8 +94,9 @@ def make_engine(model, s):
             # 1. compute group grads
             grads = group_grads(xs, xs, fs)
 
-            # 2. update investments (used slots only)
-            new_xs = jnp.where(alive[:, None], jnp.clip(xs + dt * grads, s.x_min, s.x_max), xs)
+            # 2. update investments (used slots only); with share_speed, at speed share x gradient
+            move = dt * fs[:, None] * grads if s.share_speed else dt * grads
+            new_xs = jnp.where(alive[:, None], jnp.clip(xs + move, s.x_min, s.x_max), xs)
 
             # 3. calculate per group payoffs and average payoff
             payoffs = group_payoffs(xs, xs, fs)
@@ -214,9 +216,11 @@ def advance(engine, s, runs, ids, K, size):
     busy = split_wanted.any(axis=1) | saddle.any(axis=1)
     finished = (g_max < s.tol) & (gap < s.tol) & ~busy
 
-    # cycling (large gradient, hardly any net movement): halve dt; otherwise let it grow, up to max_dt
+    # cycling (large gradient, hardly any net movement): halve dt; otherwise let it grow, up to max_dt.
+    # With share_speed groups move at share x gradient, so the expected movement uses the largest fs * g
     net = np.where(alive, np.linalg.norm(xs - x_start, axis=-1), 0.0).max(axis=1)
-    cycling = ~finished & ~busy & (net < s.cycle_ratio * s.chunk * runs.dt[ids] * g_max)
+    speed_max = np.where(alive, fs * g, 0.0).max(axis=1) if s.share_speed else g_max
+    cycling = ~finished & ~busy & (net < s.cycle_ratio * s.chunk * runs.dt[ids] * speed_max)
     runs.dt[ids] = np.where(cycling, np.maximum(runs.dt[ids] / 2, s.min_dt), np.minimum(runs.dt[ids] * 2, s.max_dt))
 
     moved_up = np.zeros(len(ids), bool)

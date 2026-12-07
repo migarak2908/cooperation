@@ -13,8 +13,9 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from style import DOUBLE, GREY, letter, plt
+from coop.analysis import individual
 
 FILES = ["ibs_regime_q0.65.npz", "ibs_regime_q0.75.npz", "ibs_regime_q0.9.npz"]
 TITLES = ["$q < p$", "$p < q < (p+1)/2$", "$q > (p+1)/2$"]
@@ -25,16 +26,11 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures", "ibs_r
 
 
 def load(name):
-    f = np.load(name)
+    d = individual.load(name, record="full")
     print(f"{name}:")
-    for k in f.files:
-        print(f"  {k:16s} {str(f[k].shape):22s} {f[k].dtype}")
-    if str(f["record"]) != "full":
-        raise SystemExit(f"{name}: not a --record full file")
-    final = f["final"]
-    if int(f["replicates"]) == 1:              # one replicate: no replicate axis, add it
-        final = final[None]
-    return final, float(f["p"]), float(f["q"])
+    for k, a in d.items():
+        print(f"  {k:16s} {str(a.shape):22s} {a.dtype}")
+    return d["final"], float(d["p"]), float(d["q"])
 
 
 def regime(p, q):

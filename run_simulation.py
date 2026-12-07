@@ -1,6 +1,6 @@
 # Runs a simulation: a payoff model (coop/sim/models.py) over a parameter sweep (coop/sim/sweeps.py) with
-# the engine (coop/sim/engine.py), and saves the final state of every run to results_<tag>.npz for
-# run_analysis.py. If that file already exists it is loaded instead. See USAGE.md for what to run.
+# the engine (coop/sim/engine.py), and saves the final state of every run to results_<tag>.npz (read
+# with coop/analysis/results.py). If that file already exists it is loaded instead. See USAGE.md.
 #
 # Settings come from, in increasing priority: the engine defaults (Settings in coop/sim/engine.py), the
 # model's, the sweep's, and the command line.
@@ -55,19 +55,23 @@ def load_or_simulate(model, sweep, s, n, tag):
         # options and settings that no longer exist (files made before they were removed) are left out
         for key in ["model_options", "settings"]:
             old[key] = {k: v for k, v in old[key].items() if k in meta[key]}
+        # settings added since the file was made (e.g. share_speed) were at their defaults
+        defaults = {k: str(v) for k, v in asdict(engine.Settings()).items()}
+        old["settings"] = {**{k: defaults[k] for k in meta["settings"] if k not in old["settings"] and k in defaults},
+                           **old["settings"]}
         if old != json.loads(json.dumps(meta)):
             raise SystemExit(f"{name} exists but was made with different settings (e.g. edited sweep values): "
                              f"delete or rename it to re-run")
         print(f"{name} already exists: loading it instead of simulating (delete it to re-run)")
         with np.load(name) as f:
-            return {k: f[k] for k in f.files if k != "meta"}, name
+            return {k: f[k] for k in f.files if k != "meta"}
     print(f"simulating {np.prod(sweeps.layout(sweep, n, len(s.starts))[0])} runs ({tag}) ...")
     t = time.time()
     arrays = engine.simulate(model, sweep, s, n)
     meta["seconds"] = time.time() - t
     print(f"simulation took {meta['seconds']:.0f}s")
     results.save(name, arrays, meta)
-    return arrays, name
+    return arrays
 
 
 def print_summary(arrays, sweep, s):
@@ -102,6 +106,8 @@ if __name__ == "__main__":
     for name in ["x_max", "x_min", "max_dt", "max_steps", "tol"]:
         engine_options.add_argument("--" + name.replace("_", "-"), type=int if name == "max_steps" else float)
     engine_options.add_argument("--x64", action="store_true", default=None, help="64-bit floats")
+    engine_options.add_argument("--share-speed", action="store_true", default=None,
+                                help="groups move at speed share x gradient instead of gradient")
     engine_options.add_argument("--start", action="append", metavar="X1,X2",
                                 help="start every grid point here instead of the four corners (repeatable)")
     args = vars(parser.parse_args())
@@ -127,6 +133,5 @@ if __name__ == "__main__":
     print("payoff checks:"); models.check_payoff(model)
 
     # 3. simulate (or load), and summarise
-    arrays, name = load_or_simulate(model, sweep, s, args["n"], tag)
+    arrays = load_or_simulate(model, sweep, s, args["n"], tag)
     print_summary(arrays, sweep, s)
-    print(f"\nnext: python run_analysis.py {name}")
