@@ -56,6 +56,11 @@ SWEEPS = {
     "p_q_near_one": Sweep("p_q_near_one", panels=(("b1", [2.0]), ("b2", [1.2, 1.5, 2.0])),
                           grid=(("q", Axis(0.8, 1.2)), ("p", Axis(0.8, 1.2))), panel_rows="b1",
                           settings=dict(x_min=1e-3)),
+    # quadratic model around q = (p + 1)/2 and b2' = 1, where the balanced singular point x* is reached:
+    # allocation branches for q < (p + 1)/2, total for b2' < 1. Run with --start-x-star
+    "reached": Sweep("reached", panels=(("p", [0.9]), ("b1", [1.35])),
+                     grid=(("b2", Axis(0.7, 1.5)), ("q", Axis(0.9, 1.0))), panel_rows="p",
+                     settings=dict(x_min=1e-3)),
 }
 
 

@@ -79,7 +79,7 @@ python analyse_individual.py sim.npz                                            
 | `coop/sim/sweeps.py` | parameter sweeps: which parameters are panels and which form the grid |
 | `coop/sim/engine.py` | the adaptive dynamics, for any model and sweep |
 | `coop/analysis/results.py` | saving and loading results files |
-| `coop/analysis/specialisation.py` | how specialised individuals and the population end up |
+| `coop/analysis/specialisation.py` | how specialised runs end up, and what their groups split into |
 | `coop/analysis/individual.py` | loading individual-based files, and their population plot and video |
 | `paper/` | the paper's figures, in one house style (`style.py`) |
 | `archive/` | code no longer in use: the full earlier analysis, the trajectory figures, one-good scripts |

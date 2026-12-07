@@ -62,3 +62,29 @@ def individual(xs, fs, r):
 
 def population(xs, fs, r):
     return lopsidedness(xs, fs, r)[1]
+
+
+# ---------- what the groups split into (for runs started at the balanced point x*) ----------
+# From the counted groups' leans d = x1 - x2 and totals t = x1 + x2:
+#   generalists          one group, balanced (|d| < BALANCED_TOL)
+#   division of labour   two groups leaning to opposite goods (|d| >= BALANCED_TOL), equal totals
+#                        (differing by less than EQUAL_TOTAL_TOL)
+#   two levels of total  two groups, both balanced, totals not equal
+#   both split           groups leaning to opposite goods and totals not all equal (any number of groups)
+#   other                anything else
+BALANCED_TOL = 0.02
+EQUAL_TOTAL_TOL = 0.02
+OUTCOMES = ["generalists", "division of labour", "two levels of total", "both split", "other"]
+
+
+def outcome(xs, fs, r):
+    # index into OUTCOMES for every run
+    xs, fs, counted = counted_groups(xs, fs, r)
+    d, t = xs[..., 0] - xs[..., 1], xs[..., 0] + xs[..., 1]
+    n = counted.sum(axis=-1)
+    balanced = ~np.any(counted & (np.abs(d) >= BALANCED_TOL), axis=-1)
+    opposite = np.any(counted & (d >= BALANCED_TOL), axis=-1) & np.any(counted & (d <= -BALANCED_TOL), axis=-1)
+    spread = np.max(np.where(counted, t, -np.inf), axis=-1) - np.min(np.where(counted, t, np.inf), axis=-1)
+    unequal = spread >= EQUAL_TOTAL_TOL
+    return np.select([(n == 1) & balanced, (n == 2) & opposite & ~unequal, (n == 2) & balanced & unequal,
+                      opposite & unequal], [0, 1, 2, 3], default=4)

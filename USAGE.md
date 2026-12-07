@@ -48,13 +48,15 @@ with the power mean `M_r(a, b) = ((a^r + b^r) / 2)^(1/r)`.
 | `p_q` | exp | b' = 2, beta' ∈ {0.5, 0.75, 0.9} | p and q from 0.3 to 1.5 | `x_min = 1e-3` |
 | `p_q_quadratic` | quadratic | b1' = 2, b2' ∈ {1.2, 1.5, 2} | p and q from 0.3 to 1.5 | `x_min = 1e-3` |
 | `p_q_near_one` | quadratic | as `p_q_quadratic` | p and q from 0.8 to 1.2 | `x_min = 1e-3` |
+| `reached` | quadratic | p = 0.9, b1' = 1.35 | q from 0.9 to 1, b2' from 0.7 to 1.5 (around q = (p+1)/2 and b2' = 1) | `x_min = 1e-3`; run with `--start-x-star` |
 
 The grid is `--n` × `--n` (default 100; use `--n 10` for a quick test). `--values NAME=V1,V2,...`
 replaces a sweep's panel values (repeat it for the other panel parameter), e.g.
 `--sweep p_q_quadratic --values b2=0.7`. Grid ranges are changed in `coop/sim/sweeps.py`.
 
 Each grid point is run from four starts, the corners `(lo, lo)`, `(lo, hi)`, `(hi, lo)`, `(hi, hi)`.
-`--start X1,X2` (repeatable) replaces them with the given start(s).
+`--start X1,X2` (repeatable) replaces them with the given start(s). `--start-x-star D` (quadratic)
+starts every grid point once, at its own balanced point (x* + D, x* + D), x* = (b1' − 1)/(4 b2' − 2).
 
 ### Options
 
@@ -62,6 +64,7 @@ Each grid point is run from four starts, the corners `(lo, lo)`, `(lo, hi)`, `(h
 |---|---|
 | `--flat-benefit` | quadratic: the benefit stays at its maximum past its peak `Mp = b1'/(2 b2')` instead of falling |
 | `--flat-cost` | quadratic: the cost stays at its maximum past `Mq = 1/2`; no effect while `x_max <= 0.5` |
+| `--start-x-star D` | quadratic: every grid point starts once, at its own (x* + D, x* + D) |
 | `--share-speed` | each group moves at its share × its gradient instead of its gradient (the cycling check is scaled to match) |
 | `--x-max`, `--x-min`, `--max-dt`, `--max-steps`, `--tol`, `--x64` | engine settings for this run |
 
@@ -129,6 +132,9 @@ python analyse_individual.py FILE.npz [...] [--out-dir DIR] [--replicate R] [--v
 - `--record summary` files: `<name>.pdf`, one row per replicate (u and v histograms, var u and var v,
   the fractions at 0 and `x_max`), and a table of the direction (total or allocation) in which each
   replicate split first: the first record where either sd passes `--sd-threshold` (default 0.05).
+- For full files it also prints whether each replicate has settled: individuals grouped by lean (towards
+  good 1, balanced, towards good 2), each group's share and mean (x1, x2), and the 10/50/90% quantiles
+  of x1 + x2, compared between the two halves of the last 10% of records.
 
 `coop.analysis.individual.load(name)` reads any such file with a replicate axis even for one replicate.
 
@@ -142,6 +148,7 @@ Each script in `paper/` makes one figure in the house style of `paper/style.py` 
 | `pq_specialisation.py RESULTS.npz --panel b2=1.5 [--starts 0 3]` | a `p_q_near_one` results file | specialisation of individuals and of the population over (p, q), next to the results file |
 | `ibs_regimes.py [A.npz B.npz C.npz]` | three `--record full` files, q = 0.65, 0.75, 0.9 | `paper/figures/ibs_regimes.pdf`: final populations in the three q regimes |
 | `transect.py [--transect DIR --pilot DIR]` | `--record summary` files `q*.npz` | `paper/figures/transect*.pdf`: leans against q, final populations, var v over time |
+| `reached_region.py RESULTS.npz [--ibs A B C D]` | a `reached` results file and four `--record full` files | `paper/figures/reached_region.pdf`: the engine's outcome over (q, b2') (`specialisation.outcome`) and the individual-based populations at four points |
 
 ## Adding things
 
@@ -163,7 +170,7 @@ coop/
     engine.py             the adaptive dynamics (Settings, simulate)
   analysis/               reading files, measures and figures (numpy and matplotlib only)
     results.py            saving and loading results files
-    specialisation.py     how specialised individuals and the population end up
+    specialisation.py     how specialised runs end up, and what their groups split into
     individual.py         loading individual-based files; population plot and video
 paper/                    the paper's figures (style.py: the house style)
 archive/                  code no longer in use (see archive/README.md)

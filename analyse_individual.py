@@ -1,6 +1,7 @@
 # Figures from run_individual_sim.py files, saved in --out-dir under the file's name:
 #   --record full:     each good's investment distribution across generations (<name>.png, replicate
-#                      --replicate), and with --video every individual in the (x1, x2) plane (<name>.mp4)
+#                      --replicate), and with --video every individual in the (x1, x2) plane (<name>.mp4);
+#                      prints, per replicate, whether the population has settled (settled_table)
 #   --record summary:  one row per replicate: u and v histograms, var u and var v, the fractions at 0 and
 #                      x_max (<name>.pdf), and a table of the direction in which each replicate split first
 # u = (x1 + x2)/sqrt(2) is total investment, v = (x1 - x2)/sqrt(2) allocation between the goods.
@@ -18,6 +19,8 @@ from coop.analysis.individual import plt
 
 SPLIT_SD = 0.05            # a direction has split once its sd exceeds this
 BEFORE = 10                # records averaged for var_u / var_v
+SETTLE_WINDOW = 0.1        # settled_table: the last 10% of records
+LEAN_TOL = 0.05            # settled_table: |x1 - x2| above this leans to one good
 
 
 def split(var_u, var_v, gen, threshold):
@@ -31,6 +34,31 @@ def split(var_u, var_v, gen, threshold):
     k = np.argmax(over)
     direction = "total" if sd_u[k] >= sd_v[k] else "allocation"        # both in the same record: the larger
     return direction, gen[k], (np.nanmean(ratio[max(0, k - BEFORE):k]) if k else np.nan)
+
+
+def settled_table(history, record_every):
+    # history: (replicate, record, individual, 2). Individuals grouped by lean (good 1: x1 - x2 > LEAN_TOL,
+    # good 2: < -LEAN_TOL, else balanced); each group's share and mean (x1, x2), and the 10/50/90%
+    # quantiles of x1 + x2, in the first and second half of the last SETTLE_WINDOW of records. Settled:
+    # the changes are small next to the differences between groups
+    T = history.shape[1]
+    w = max(2, round(SETTLE_WINDOW * T))
+    halves = history[:, T - w:T - w // 2], history[:, T - w // 2:]
+    print(f"settled? generations {(T - w + 1) * record_every}-{(T - w // 2) * record_every} -> "
+          f"{(T - w // 2 + 1) * record_every}-{T * record_every}")
+    for r in range(len(history)):
+        print(f"  replicate {r}      {'share':>15s} {'mean x1':>15s} {'mean x2':>15s}")
+        a, b = (h[r] for h in halves)
+        for group, test in [("good 1", lambda d: d > LEAN_TOL), ("balanced", lambda d: np.abs(d) <= LEAN_TOL),
+                            ("good 2", lambda d: d < -LEAN_TOL)]:
+            cells = []
+            for h in (a, b):
+                inside = test(h[..., 0] - h[..., 1])
+                mean = h[inside].mean(axis=0) if inside.any() else np.full(2, np.nan)
+                cells.append((inside.mean(), *mean))
+            print(f"    {group:13s}" + "".join(f" {x:6.3f} -> {y:6.3f}" for x, y in zip(*cells)))
+        quantiles = [np.percentile(h.sum(axis=-1), [10, 50, 90]) for h in (a, b)]
+        print("    total 10/50/90%:" + "".join(f" {x:.3f} -> {y:.3f}" for x, y in zip(*quantiles)))
 
 
 def summary_figure(d, gen, filename, threshold):
@@ -96,6 +124,8 @@ if __name__ == "__main__":
             individual.plot_population(history, every, x_max, out + ".png")
             if args.video:
                 individual.population_video(history, every, x_max, out + ".mp4", args.fps)
+            print(f"\n{name}: q = {float(d['q']):g}, b2' = {float(d['b2']):g}")
+            settled_table(d["history"], every)
         else:
             gen = every * np.arange(1, d["var_u"].shape[1] + 1)
             summary_figure(d, gen, out + ".pdf", args.sd_threshold)
