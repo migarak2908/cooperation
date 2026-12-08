@@ -26,7 +26,6 @@ class Sweep:
     grid: tuple                    # ((parameter, Axis), (parameter, Axis)): grid rows (y), grid columns (x)
     panel_rows: str                # the panel parameter that runs down the figure (the other runs across)
     settings: dict = field(default_factory=dict)      # overrides of the engine Settings (after the model's)
-    n: int = None                                     # grid size per axis (None: run_simulation.py's GRID_N)
 
     @property
     def params(self):
@@ -54,10 +53,10 @@ SWEEPS = {
                            grid=(("q", Axis(0.3, 1.5)), ("p", Axis(0.3, 1.5))), panel_rows="b1",
                            settings=dict(x_min=1e-3)),
     # zoomed in on p = q = 1, at the paper's point b1' = 1.522, b2' = 1.5 (x* = 0.13), from one start
-    # leaning to good 1 (below x*), 41 x 41, tol 1e-5: the run behind the paper's pq_specialisation figure
+    # leaning to good 1 (below x*), tol 1e-5: the run behind the paper's pq_specialisation figure
     "p_q_near_one": Sweep("p_q_near_one", panels=(("b1", [1.522]), ("b2", [1.5])),
                           grid=(("q", Axis(0.8, 1.2)), ("p", Axis(0.8, 1.2))), panel_rows="b1",
-                          settings=dict(x_min=1e-3, start=((0.11, 0.05),), tol=1e-5), n=41),
+                          settings=dict(x_min=1e-3, start=((0.11, 0.05),), tol=1e-5)),
     # quadratic model around q = (p + 1)/2 and b2' = 1, where the balanced singular point x* is reached:
     # allocation branches for q < (p + 1)/2, total for b2' < 1. Run with --start-x-star
     "reached": Sweep("reached", panels=(("p", [0.9]), ("b1", [1.35])),
