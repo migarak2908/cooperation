@@ -151,6 +151,7 @@ Each script in `paper/` makes one figure in the house style of `paper/style.py` 
 | `pq_specialisation.py RESULTS.npz --panel b2=1.5 [--starts 0 3]` | a `p_q_near_one` results file | specialisation of individuals and of the population over (p, q), next to the results file |
 | `ibs_regimes.py [A.npz B.npz C.npz]` | three `--record full` files, q = 0.65, 0.75, 0.9 | `paper/figures/ibs_regimes.pdf`: final populations in the three q regimes |
 | `transect.py [--transect DIR --pilot DIR]` | `--record summary` files `q*.npz` | `paper/figures/transect*.pdf`: leans against q, final populations, var v over time |
+| `invasion_heatmap.py [--points p,q ...] [--b1 --b2]` | none (runs the engine itself; needs jax, scipy) | `paper/figures/invasion_heatmap.pdf`: invasion fitness of every mutant into a converged single specialist, for (p, q) with q < p, full domain and zoomed on the resident; prints whether the invadable region touches the resident and its distance (gap) |
 | `reached_region.py RESULTS.npz [--ibs A B C D]` | a `reached` results file and four `--record full` files | `paper/figures/reached_region.pdf`: the engine's outcome over (q, b2') (`specialisation.outcome`) and the individual-based populations at four points |
 
 ## Adding things
