@@ -14,7 +14,7 @@ import os
 
 import numpy as np
 
-from coop.analysis import individual
+from coop.analysis import individual, regimes
 from coop.analysis.individual import plt
 
 SPLIT_SD = 0.05            # a direction has split once its sd exceeds this
@@ -121,10 +121,12 @@ if __name__ == "__main__":
             if not 0 <= args.replicate < len(d["final"]):
                 raise SystemExit(f"{name}: --replicate {args.replicate}, but it has {len(d['final'])} replicate(s)")
             history = np.concatenate([d["pop0"][args.replicate][None], d["history"][args.replicate]])   # generation 0 first
-            individual.plot_population(history, every, x_max, out + ".png")
+            lines, e = regimes.caption(d, os.path.basename(name).removesuffix(".npz"), args.replicate)
+            individual.plot_population(history, every, x_max, out + ".png", caption=lines, x_star=e["x_star"])
             if args.video:
-                individual.population_video(history, every, x_max, out + ".mp4", args.fps)
-            print(f"\n{name}: q = {float(d['q']):g}, b2' = {float(d['b2']):g}")
+                individual.population_video(history, every, x_max, out + ".mp4", args.fps, caption=lines,
+                                            x_star=e["x_star"])
+            print(f"\n{name}:\n  " + "\n  ".join(lines))
             settled_table(d["history"], every)
         else:
             gen = every * np.arange(1, d["var_u"].shape[1] + 1)

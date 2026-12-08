@@ -132,6 +132,9 @@ python analyse_individual.py FILE.npz [...] [--out-dir DIR] [--replicate R] [--v
 - `--record summary` files: `<name>.pdf`, one row per replicate (u and v histograms, var u and var v,
   the fractions at 0 and `x_max`), and a table of the direction (total or allocation) in which each
   replicate split first: the first record where either sd passes `--sd-threshold` (default 0.05).
+- Full-file figures and videos carry a caption: the parameters, start and mutation settings, the regime of
+  the total and the allocation at (x*, x*), and the outcome table's expectation with "predict" or "simulate"
+  (`coop/analysis/regimes.py`); x* is marked (a cross in the video, a dotted line in the png).
 - For full files it also prints whether each replicate has settled: individuals grouped by lean (towards
   good 1, balanced, towards good 2), each group's share and mean (x1, x2), and the 10/50/90% quantiles
   of x1 + x2, compared between the two halves of the last 10% of records.
@@ -172,6 +175,7 @@ coop/
     results.py            saving and loading results files
     specialisation.py     how specialised runs end up, and what their groups split into
     individual.py         loading individual-based files; population plot and video
+    regimes.py            what theory expects of an individual-based run (its caption)
 paper/                    the paper's figures (style.py: the house style)
 archive/                  code no longer in use (see archive/README.md)
 ```

@@ -35,10 +35,11 @@ def lean(x):
     return np.where(total > 0, (x[..., 0] - x[..., 1]) / np.where(total > 0, total, 1), 0.0)
 
 
-def plot_population(history, record_every, x_max, filename, bins=100):
+def plot_population(history, record_every, x_max, filename, bins=100, caption=None, x_star=None):
     # history: (record, individual, trait), from generation 0. For each good, the share of the population
     # at each investment against generation, good 1 blue and good 2 red, translucent so they blend to
-    # purple where they overlap; shading is the square root of the share, so small groups still show
+    # purple where they overlap; shading is the square root of the share, so small groups still show.
+    # caption: lines of text above the plot; x_star: dotted line at the balanced singular point
     extent = [-record_every / 2, (len(history) - 0.5) * record_every, 0, x_max]
     edges = np.linspace(0, x_max, bins + 1)
     fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -48,7 +49,11 @@ def plot_population(history, record_every, x_max, filename, bins=100):
         image[..., :3] = to_rgb(colour)
         image[..., 3] = np.sqrt(counts.T / history.shape[1])
         ax.imshow(image, origin="lower", extent=extent, aspect="auto", interpolation="nearest")
+    if x_star is not None:
+        ax.axhline(x_star, color="k", ls=":", lw=0.8, label="x*")
     ax.set(xlim=extent[:2], xlabel="generation", ylabel="investment")
+    if caption:
+        ax.set_title("\n".join(caption), loc="left", fontsize=8)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(handles=[Patch(color=c, label=f"good {g + 1}") for g, c in enumerate(GOOD_COLOURS)],
               frameon=False, fontsize=9)
@@ -57,14 +62,21 @@ def plot_population(history, record_every, x_max, filename, bins=100):
     print(f"saved {filename}")
 
 
-def population_video(history, record_every, x_max, filename, fps=25):
+def population_video(history, record_every, x_max, filename, fps=25, caption=None, x_star=None):
     # history: (record, individual, trait), from generation 0. One frame per record: every individual
-    # as a small translucent dot in the (x1, x2) plane, coloured by lean, so dense clusters look solid
+    # as a small translucent dot in the (x1, x2) plane, coloured by lean, so dense clusters look solid.
+    # caption: lines of text above the plot; x_star: the balanced singular point (x*, x*) marked with a cross
     from matplotlib.animation import FuncAnimation
     from matplotlib.cm import ScalarMappable
-    fig, ax = plt.subplots(figsize=(6.2, 5.2))
+    fig, ax = plt.subplots(figsize=(7.5, 6.6) if caption else (6.2, 5.2))
     ax.set(xlim=(0, x_max), ylim=(0, x_max), aspect="equal", xlabel="x1 (good 1)", ylabel="x2 (good 2)")
     ax.plot([0, x_max], [0, x_max], color="grey", linewidth=0.5, alpha=0.5)
+    if x_star is not None:
+        ax.plot(x_star, x_star, "+", color="k", ms=10, mew=1.2, zorder=3)
+        ax.annotate("x*", (x_star, x_star), xytext=(5, -10), textcoords="offset points", fontsize=8)
+    if caption:
+        fig.text(0.02, 0.99, "\n".join(caption), ha="left", va="top", fontsize=8, family="monospace")
+        fig.subplots_adjust(top=0.84)
     dots = ax.scatter(*history[0].T, c=lean(history[0]), cmap=LEAN, vmin=-1, vmax=1, s=3, alpha=0.4, linewidths=0)
     counter = ax.text(0.97, 0.97, "", transform=ax.transAxes, ha="right", va="top", fontsize=9)
     bar = fig.colorbar(ScalarMappable(cmap=LEAN, norm=plt.Normalize(-1, 1)), ax=ax, shrink=0.8)
