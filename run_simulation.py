@@ -115,7 +115,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", choices=list(models.MODELS), default="quadratic")
     parser.add_argument("--sweep", choices=list(sweeps.SWEEPS), help="default: the model's own")
-    parser.add_argument("--n", type=int, default=GRID_N, help="grid size per axis")
+    parser.add_argument("--n", type=int, help=f"grid size per axis (default: the sweep's, else {GRID_N})")
     parser.add_argument("--values", action="append", default=[], metavar="NAME=V1,V2,...",
                         help="panel values to use instead of the sweep's, e.g. --values b2=0.6,0.8 (repeatable)")
     model_options = parser.add_argument_group("model options")
@@ -150,6 +150,7 @@ if __name__ == "__main__":
         raise SystemExit(f"sweep {sweep.name!r} varies {sorted(sweep.params)}, but model {model.name!r} has "
                          f"{sorted(model.params)}; sweeps for it: "
                          + ", ".join(k for k, v in sweeps.SWEEPS.items() if v.params == set(model.params)))
+    args["n"] = args["n"] or sweep.n or GRID_N
     base = settings_for(model, sweep)
     s = settings_for(model, sweep, **{k: v for k, v in args.items() if k in asdict(base) and v is not None})
     jax.config.update("jax_enable_x64", s.x64)

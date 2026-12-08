@@ -47,14 +47,14 @@ with the power mean `M_r(a, b) = ((a^r + b^r) / 2)^(1/r)`.
 | `b_beta` | exp | p, q ∈ {0.8, 1, 1.25} | b' from 0 to 6, beta' from 0.017 to 1.7 | |
 | `p_q` | exp | b' = 2, beta' ∈ {0.5, 0.75, 0.9} | p and q from 0.3 to 1.5 | `x_min = 1e-3` |
 | `p_q_quadratic` | quadratic | b1' = 2, b2' ∈ {1.2, 1.5, 2} | p and q from 0.3 to 1.5 | `x_min = 1e-3` |
-| `p_q_near_one` | quadratic | as `p_q_quadratic` | p and q from 0.8 to 1.2 | `x_min = 1e-3` |
+| `p_q_near_one` | quadratic | b1' = 1.522, b2' = 1.5 | p and q from 0.8 to 1.2 | `x_min = 1e-3`, one start (0.11, 0.05), `tol = 1e-5`, `--n 41`: the paper's run (use with `--flat-benefit`) |
 | `reached` | quadratic | p = 0.9, b1' = 1.35 | q from 0.9 to 1, b2' from 0.7 to 1.5 (around q = (p+1)/2 and b2' = 1) | `x_min = 1e-3`; run with `--start-x-star` |
 
-The grid is `--n` × `--n` (default 100; use `--n 10` for a quick test). `--values NAME=V1,V2,...`
+The grid is `--n` × `--n` (default 100, or the sweep's own; use `--n 10` for a quick test). `--values NAME=V1,V2,...`
 replaces a sweep's panel values (repeat it for the other panel parameter), e.g.
 `--sweep p_q_quadratic --values b2=0.7`. Grid ranges are changed in `coop/sim/sweeps.py`.
 
-Each grid point is run from four starts, the corners `(lo, lo)`, `(lo, hi)`, `(hi, lo)`, `(hi, hi)`.
+Unless the sweep sets its own start (`p_q_near_one`), each grid point is run from four starts, the corners `(lo, lo)`, `(lo, hi)`, `(hi, lo)`, `(hi, hi)`.
 `--start X1,X2` (repeatable) replaces them with the given start(s). `--start-x-star D` (quadratic)
 starts every grid point once, at its own balanced point (x* + D, x* + D), x* = (b1' − 1)/(4 b2' − 2).
 
