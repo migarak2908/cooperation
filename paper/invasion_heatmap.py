@@ -7,18 +7,27 @@
 #
 # Prints, per point, the resident and, for the region where s > 0: whether it touches the resident (a cell
 # within --touch of it), whether the part that touches it reaches the opposite specialist, and how many
-# separate islands there are, and the gap: the distance from the resident to the nearest invading mutant. Expected (the hypothesis): for p < 1 the region touches the resident and
-# extends towards (x_min, z1); for p > 1 there is no region at all.
+# separate islands there are, and the gap: the distance from the resident to the nearest invading mutant.
+# Expected (the hypothesis): for p < 1 the region touches the resident and extends towards (x_min, z1); for
+# p > 1 there is no region at all.
+#
+# --path K: instead, the same map at K resident states along the engine's path from --start to the
+# specialist (one row per (p, q), one column per state, the path drawn in grey), to see where on the way a
+# route to the opposite specialist exists. Per state it prints the gradient, the largest curvature lam of the
+# mutant payoff and its direction (lam > 0: disruptive selection, so a population there can split, along
+# that direction), and whether the invading region next to the resident reaches the opposite specialist.
 #
 # Quadratic model with the flat benefit, as in run_individual_sim.py. Needs jax and scipy.
 # Saves paper/figures/invasion_heatmap.pdf.
 #
 # Usage:  python paper/invasion_heatmap.py
 #         python paper/invasion_heatmap.py --points 0.5,0.4 0.9,0.8 1.25,1.1 --b1 2 --b2 1.5
+#         python paper/invasion_heatmap.py --b1 1.522 --points 0.7,0.65 0.9,0.85 --start 0.11 0.05 --path 6
 
 import argparse
 import os
 import sys
+from dataclasses import asdict
 
 import numpy as np
 import jax
@@ -36,17 +45,21 @@ GRID = 501                   # mutants per axis, full domain
 ZOOM = 0.03                  # half-width of the zoomed panels
 TOUCH = 0.01                 # the region touches the resident if a cell within this distance has s > 0
 EPS = 1e-5                  # s counts as positive above this fraction of the largest |s|
+PATH_CHUNK = 100             # --path: engine steps between recorded states
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures", "invasion_heatmap.pdf")
 
 
-def residents(model, points, b1, b2, s):
-    # converged single-group state of the engine at every (p, q): (z (n, 2), status (n,))
+def residents(model, points, b1, b2, s, path=False):
+    # converged single-group state of the engine at every (p, q): (z (n, 2), status (n,)); with path, also
+    # every point's recorded states from the start on, (n, records, 2)
     ps, qs = sorted({p for p, _ in points}), sorted({q for _, q in points})
     sweep = sweeps.Sweep("invasion", panels=(("p", ps), ("q", qs)),
                          grid=(("b1", sweeps.Axis(b1, b1)), ("b2", sweeps.Axis(b2, b2))), panel_rows="p")
-    r = engine.simulate(model, sweep, s, n=1)
+    states = []
+    record = (lambda runs: states.append(runs.xs[:, 0].copy())) if path else None     # slot 0: the only group
+    r = engine.simulate(model, sweep, s, n=1, record=record)
     xs, fs, status = r["xs"][0, :, :, 0, 0], r["fs"][0, :, :, 0, 0], r["status"][0, :, :, 0, 0]
-    z, st = [], []
+    z, st, runs = [], [], []
     for p, q in points:
         i, j = ps.index(p), qs.index(q)
         alive = fs[i, j] > 0
@@ -54,7 +67,24 @@ def residents(model, points, b1, b2, s):
             raise SystemExit(f"p = {p:g}, q = {q:g}: the engine ended with {alive.sum()} groups, expected 1")
         z.append(xs[i, j][alive][0])
         st.append(status[i, j])
+        runs.append(i * len(qs) + j)                    # the run's index (start 0, panel i, panel j, 1 x 1 grid)
+    if path:
+        return np.array(z), np.array(st), np.stack(states)[:, runs].transpose(1, 0, 2)
     return np.array(z), np.array(st)
+
+
+def along(path, k):
+    # k states evenly spaced by distance along path (records, 2), the first and last included
+    dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
+    return path[[int(np.abs(dist - d).argmin()) for d in np.linspace(0, dist[-1], k)]]
+
+
+def local_selection(model, prm, z):
+    # (gradient of the mutant payoff at the resident, largest curvature lam, its direction)
+    P = lambda y: model.payoff(y, jnp.asarray(z), prm)
+    g = np.asarray(jax.grad(P)(jnp.asarray(z)))
+    lam, vec = np.linalg.eigh(np.asarray(jax.hessian(P)(jnp.asarray(z))))
+    return g, lam[-1], vec[:, -1] * np.sign(vec[0, -1] or 1)
 
 
 def fitness_map(model, prm, z, y1, y2):
@@ -104,6 +134,7 @@ if __name__ == "__main__":
     ap.add_argument("--grid", type=int, default=GRID)
     ap.add_argument("--zoom", type=float, default=ZOOM)
     ap.add_argument("--touch", type=float, default=TOUCH)
+    ap.add_argument("--path", type=int, metavar="K", help="maps at K states along the path to the specialist")
     ap.add_argument("--out", default=OUT)
     args = ap.parse_args()
 
@@ -114,12 +145,53 @@ if __name__ == "__main__":
     model = models.quadratic(flat_benefit=True)
     s = engine.Settings(**{**model.settings, "x_min": args.x_min, "start": (tuple(args.start),),
                            "lam_min": 1e9, "max_steps": 400_000})        # lam_min huge: never split
-    z, status = residents(model, points, args.b1, args.b2, s)
     x_max = s.x_max
+    y_full = np.linspace(args.x_min, x_max, args.grid)
+
+    if args.path:
+        s = engine.Settings(**{**asdict(s), "chunk": PATH_CHUNK})
+        z, status, paths = residents(model, points, args.b1, args.b2, s, path=True)
+        K = args.path
+        fig, axes = plt.subplots(len(points), K, figsize=(DOUBLE, DOUBLE * len(points) / K + 0.4), squeeze=False)
+        print(f"b1' = {args.b1:g}, b2' = {args.b2:g}, start ({args.start[0]:g}, {args.start[1]:g}); lam > 0: "
+              f"disruptive selection along (dir); 'reaches opp.': the invading region next to the resident "
+              f"connects to the opposite specialist")
+        for row, ((p, q), path) in enumerate(zip(points, paths)):
+            prm = dict(b1=args.b1, b2=args.b2, p=p, q=q)
+            print(f"\np = {p:g}, q = {q:g} ({'converged' if status[row] == 1 else 'NOT converged'}, "
+                  f"{len(path)} records)")
+            print(f"  {'state':>5} {'resident':>18} {'|grad|':>8} {'lam':>9} {'dir':>16} {'reaches opp.':>12}")
+            for col, zk in enumerate(along(path, K)):
+                S = fitness_map(model, prm, zk, y_full, y_full)
+                _, reaches, _, _, _ = describe_region(S, y_full, y_full, zk, args.touch)
+                g, lam, v = local_selection(model, prm, zk)
+                print(f"  {col:5d}   ({zk[0]:.4f}, {zk[1]:.4f}) {np.linalg.norm(g):8.3g} {lam:9.3g} "
+                      f"  ({v[0]:+.2f}, {v[1]:+.2f}) {'yes' if reaches else 'no':>12}")
+                ax = axes[row, col]
+                panel(ax, S, [args.x_min, x_max, args.x_min, x_max], zk,
+                      f"$p$ = {p:g}, $q$ = {q:g}" if col == 0 else None)
+                ax.plot(*path.T, color="0.45", lw=0.6, zorder=3)
+                ax.text(0.97, 0.97, f"{col}\n$\\lambda$ = {lam:.2g}", transform=ax.transAxes, ha="right", va="top",
+                        fontsize=6)
+                ax.set(xticks=[0, 0.25, 0.5], yticks=[0, 0.25, 0.5])
+                if row < len(points) - 1:
+                    ax.set_xticklabels([])
+                if col:
+                    ax.set_yticklabels([])
+        for ax in axes[-1]:
+            ax.set_xlabel("$y_1$")
+        for ax in axes[:, 0]:
+            ax.set_ylabel("$y_2$")
+        fig.tight_layout()
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+        fig.savefig(args.out, bbox_inches="tight")
+        print(f"saved {args.out}")
+        sys.exit()
+
+    z, status = residents(model, points, args.b1, args.b2, s)
 
     n = len(points)
     fig, axes = plt.subplots(2, n, figsize=(DOUBLE, DOUBLE * 2.25 / n + 0.5), squeeze=False)
-    y_full = np.linspace(args.x_min, x_max, args.grid)
     print(f"b1' = {args.b1:g}, b2' = {args.b2:g}, x_min = {args.x_min:g}; s > 0 touches the resident if within "
           f"{args.touch:g}")
     print(f"{'p':>5} {'q':>5} {'resident z':>18} {'conv':>5} {'max s':>10} {'touches':>8} {'reaches opp.':>12} "
