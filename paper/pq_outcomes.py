@@ -49,7 +49,8 @@ COLOURS = {"generalists": "#7fb3a6",
            "division of labour + generalist": "#f5c6a7",
            "other": "#d4d4d4",
            "x* not reached": "#f4f1e8"}
-LEGEND_NAMES = {"x* not reached": "balanced singular strategy\nnot reached"}
+LEGEND_NAMES = {"division of labour + generalist": "division of labour + generalists",
+                "x* not reached": "balanced singular strategy\nnot reached"}
 PATCH_EDGE = "#7a7a7a"                              # outline of the legend swatches
 
 # line labels: (p where the label sits, offset below the line in q, text)
