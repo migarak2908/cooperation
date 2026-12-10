@@ -177,12 +177,14 @@ class Runs:
         self.max_k = np.full(N, s.k_levels[0])            # most slots the run needed
         self.overflow = np.zeros(N, bool)                 # wanted more than k_levels[-1] slots
         self.pushes = np.zeros(N, int)                    # times a group was pushed off a saddle
+        self.first_branch = np.full((N, 2), np.nan)       # where the run first split or was pushed; NaN: never
 
     def results(self):
         s = self.shape
         return dict(xs=self.xs.reshape(*s, -1, 2), fs=self.fs.reshape(*s, -1), steps=self.steps.reshape(s),
                     status=self.status.reshape(s), dt=self.dt.reshape(s), max_k=self.max_k.reshape(s),
-                    overflow=self.overflow.reshape(s), pushes=self.pushes.reshape(s))
+                    overflow=self.overflow.reshape(s), pushes=self.pushes.reshape(s),
+                    first_branch=self.first_branch.reshape(*s, 2))
 
 
 def advance(engine, s, runs, ids, K, size):
@@ -204,6 +206,8 @@ def advance(engine, s, runs, ids, K, size):
 
     # a stopped group on a saddle is pushed off it along the unstable direction
     saddle = stopped & (mu > s.saddle_tol)
+    first = saddle.any(axis=1) & np.isnan(runs.first_branch[ids, 0])
+    runs.first_branch[ids[first]] = xs[first, saddle[first].argmax(axis=1)]
     xs = np.where(saddle[..., None], np.clip(xs + s.split_gap * u, s.x_min, s.x_max), xs)
     runs.xs[ids, :K], runs.fs[ids, :K] = xs, fs
     runs.pushes[ids] += saddle.sum(axis=1)
@@ -243,6 +247,8 @@ def split(s, runs, run, groups, v, K):
     for w in groups[:len(free)]:
         f = free.pop(0)
         x = runs.xs[run, w].copy()
+        if np.isnan(runs.first_branch[run, 0]):
+            runs.first_branch[run] = x
         runs.xs[run, w] = np.clip(x - s.split_gap * v[w], s.x_min, s.x_max)
         runs.xs[run, f] = np.clip(x + s.split_gap * v[w], s.x_min, s.x_max)
         runs.fs[run, w] = runs.fs[run, f] = runs.fs[run, w] / 2

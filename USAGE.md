@@ -149,6 +149,7 @@ Each script in `paper/` makes one figure in the house style of `paper/style.py` 
 | Script | Input | Figure |
 |---|---|---|
 | `pq_specialisation.py RESULTS.npz --panel b2=1.5 [--starts 0 3]` | a `p_q_near_one` results file | specialisation of individuals and of the population over (p, q), next to the results file |
+| `pq_outcomes.py RESULTS.npz [--panel b2=1.5] [--start 0]` | a `p_q_near_one` results file made since the engine records `first_branch` | (p, q) coloured by outcome: generalists, division of labour, division of labour + generalist, other, x\* not reached (the run's first split or saddle push wasn't at x\*), next to the results file |
 | `ibs_regimes.py [A.npz B.npz C.npz]` | three `--record full` files, q = 0.65, 0.75, 0.9 | `paper/figures/ibs_regimes.pdf`: final populations in the three q regimes |
 | `transect.py [--transect DIR --pilot DIR]` | `--record summary` files `q*.npz` | `paper/figures/transect*.pdf`: leans against q, final populations, var v over time |
 | `invasion_heatmap.py [--points p,q ...] [--b1 --b2]` | none (runs the engine itself; needs jax, scipy) | `paper/figures/invasion_heatmap.pdf`: invasion fitness of every mutant into a converged single specialist, for (p, q) with q < p, full domain and zoomed on the resident; prints whether the invadable region touches the resident and its distance (gap); `--path K`: the same map at K states along the engine's path from `--start` to the specialist, with the local curvature λ |

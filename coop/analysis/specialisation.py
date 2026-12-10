@@ -88,3 +88,38 @@ def outcome(xs, fs, r):
     unequal = spread >= EQUAL_TOTAL_TOL
     return np.select([(n == 1) & balanced, (n == 2) & opposite & ~unequal, (n == 2) & balanced & unequal,
                       opposite & unequal], [0, 1, 2, 3], default=4)
+
+
+# ---------- the (p, q) outcome map (runs from any start; needs the engine's first_branch) ----------
+#   x* not reached                  the run never branched (split or saddle push) at x*, and doesn't end
+#                                   as one group there: it went somewhere else first
+#   generalists                     one group, balanced
+#   division of labour              groups leaning to opposite goods, no balanced group
+#   division of labour + generalist groups leaning to opposite goods and a balanced group
+#   other                           anything else (one good, two levels of total, nobody invests, ...)
+# "Balanced" and "leaning" use BALANCED_TOL, as outcome() does.
+REACHED_TOL = 0.01                   # first branch (or a final lone group) within this of (x*, x*)
+PQ_OUTCOMES = ["generalists", "division of labour", "division of labour + generalist", "other",
+               "x* not reached"]
+
+
+def pq_outcome(r):
+    # index into PQ_OUTCOMES for every run (start, panel a, panel b, grid row, grid column)
+    if "first_branch" not in r:
+        raise SystemExit("this results file has no first_branch (made before it was recorded): "
+                         "delete it and run the sweep again")
+    xs, fs, counted = counted_groups(r["xs"], r["fs"], r)
+    d = xs[..., 0] - xs[..., 1]
+    n = counted.sum(axis=-1)
+    plus = np.any(counted & (d >= BALANCED_TOL), axis=-1)
+    minus = np.any(counted & (d <= -BALANCED_TOL), axis=-1)
+    balanced = np.any(counted & (np.abs(d) < BALANCED_TOL), axis=-1)
+
+    xstar = x_star(r)[None]                                             # broadcast over starts
+    with np.errstate(invalid="ignore"):
+        branched_there = np.max(np.abs(r["first_branch"] - xstar[..., None]), axis=-1) < REACHED_TOL
+        lone = np.where(counted, np.max(np.abs(xs - xstar[..., None, None]), axis=-1), np.inf).min(axis=-1)
+    reached = branched_there | ((n == 1) & (lone < REACHED_TOL))
+
+    return np.select([~reached, (n == 1) & balanced, plus & minus & ~balanced, plus & minus & balanced],
+                     [4, 0, 1, 2], default=3)
