@@ -1,7 +1,7 @@
 # Figure: the outcome of every individual-based run over the benefit interaction p (columns) and the
 # starting allocation s0 (rows), from the CSV written by classify_outcomes.py. Each cell holds one small
 # square per replicate, in seed order, coloured by that run's outcome; a (p, s0) with no runs yet is
-# drawn as empty outlines. A vertical line between p = 0.95 and p = 1.05 marks p = 1.
+# drawn as empty outlines. The p = 1 column has a light grey band behind it, labelled p = 1.
 # Saves outcome_grid.pdf (vector, fonts embedded) and outcome_grid.png next to the CSV (or to --out).
 #
 # Usage:  python paper/make_outcome_grid.py DIR/outcome_classification.csv
@@ -26,11 +26,12 @@ LEGEND_MM = 4                                       # the legend's strip, below 
 FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]   # first one installed is used, for mathtext too
 FONT_SIZE = 7
 LINE_WIDTH = 0.8
-P_VALUES = [0.82, 0.85, 0.90, 0.95, 1.05, 1.10, 1.15, 1.20]
+P_VALUES = [0.82, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20]
 S0_VALUES = [0, 0.25, 0.5, 0.75, 1]
 S0_LABELS = {0: "0 (balanced)", 1: "1 (wall)"}
 REPLICATES = 5
-P_LINE_AFTER = 0.95                                 # the p = 1 line goes between this column and the next
+P_BAND = 1.00                                       # the column with the grey band behind it
+BAND_COLOUR = "#e9e9e9"
 SQUARE_GAP = 0.06                                   # gap between squares in a cell, as a fraction of a square
 CELL_GAP = 0.9                                      # gap between cells (columns and rows), as a fraction of a square
 COLOURS = {"division of labour": "#d9531e",         # L* 53
@@ -89,9 +90,9 @@ def figure(runs, out, width):
                 edge = SQUARE_EDGE if outcome else MISSING_EDGE
                 ax.add_patch(Rectangle((x0 + r * step, y0), a, a, facecolor=face, edgecolor=edge, lw=0.3))
 
-    x_line = (P_VALUES.index(P_LINE_AFTER) + 1) * col_w
-    ax.plot([x_line, x_line], [0, data_h], color="black", lw=LINE_WIDTH)
-    ax.text(x_line, data_h + a * 0.25, "$p = 1$", ha="center", va="bottom", fontsize=FONT_SIZE)
+    band = P_VALUES.index(P_BAND) * col_w
+    ax.add_patch(Rectangle((band, 0), col_w, data_h, facecolor=BAND_COLOUR, edgecolor="none", zorder=0))
+    ax.text(band + col_w / 2, data_h + a * 0.25, "$p = 1$", ha="center", va="bottom", fontsize=FONT_SIZE)
 
     ax.set_xlim(0, data_w); ax.set_ylim(0, data_h)
     ax.set_xticks([(i + 0.5) * col_w for i in range(n_cols)], [f"{p:.2f}" for p in P_VALUES])
