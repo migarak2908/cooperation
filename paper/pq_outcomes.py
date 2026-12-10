@@ -95,7 +95,9 @@ def draw(ax, cat, p, q, used, slice_p=None):
     if slice_p is not None:
         ax.axvline(slice_p, **SLICE_STYLE)
 
-    ax.set_xlim(pe[0], pe[-1]); ax.set_ylim(qe[0], qe[-1])
+    # limits at the first and last grid values, so the corner ticks sit on the corners; the outermost
+    # cells (centred on those values) show half their width, every cell still at its (p, q)
+    ax.set_xlim(p[0], p[-1]); ax.set_ylim(q[0], q[-1])
     ax.set_xticks(TICKS); ax.set_yticks(TICKS)
     # ticks on the bottom and left only, pointing out: inward ticks at 0.8 sit half a cell from the
     # corner and form a small arrowhead with the end of the q = p line
