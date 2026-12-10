@@ -24,9 +24,9 @@ P_VALUES = [0.82, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20]
 SEED_ORDER = [0.82, 0.85, 0.90, 0.95, 1.05, 1.10, 1.15, 1.20, 1.00]   # p = 1 added last: the others keep their seeds
 S0_VALUES = [0, 0.25, 0.5, 0.75, 1]
 REPLICATES = 5
-GENERATIONS = 75_000                                # run length
+GENERATIONS = 50_000                                # run length
 LONG_P = [0.95, 1.00, 1.05]                         # selection on the shares is weak near p = 1 ...
-LONG_GENERATIONS = 75_000                           # ... so these can run longer (first pass: the same)
+LONG_GENERATIONS = 50_000                           # ... so these can run longer (first pass: the same)
 RECORD_EVERY = 1000                                 # snapshot of the whole population every this many generations
 SEED_BASE = 1000                                    # seed of (p, s0) = SEED_BASE + 10 * (index in SEED_ORDER) + s0 index
 LOCAL_DIR = "/content" if os.path.isdir("/content") else "."    # where a run is written before it is copied
