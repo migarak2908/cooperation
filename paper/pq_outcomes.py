@@ -97,7 +97,9 @@ def draw(ax, cat, p, q, used, slice_p=None):
 
     ax.set_xlim(pe[0], pe[-1]); ax.set_ylim(qe[0], qe[-1])
     ax.set_xticks(TICKS); ax.set_yticks(TICKS)
-    ax.tick_params(top=False, right=False)                  # ticks on the bottom and left only
+    # ticks on the bottom and left only, pointing out: inward ticks at 0.8 sit half a cell from the
+    # corner and form a small arrowhead with the end of the q = p line
+    ax.tick_params(top=False, right=False, direction="out", length=2.5)
     ax.set_xlabel(r"Benefit interaction, $p$")
     ax.set_ylabel(r"Cost interaction, $q$")
 
