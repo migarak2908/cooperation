@@ -22,9 +22,9 @@ X_STAR = (B1 - 1) / (4 * B2 - 2)                    # 0.1305: total investment 2
 P_VALUES = [0.82, 0.85, 0.90, 0.95, 1.05, 1.10, 1.15, 1.20]
 S0_VALUES = [0, 0.25, 0.5, 0.75, 1]
 REPLICATES = 5
-GENERATIONS = 150_000                               # run length
+GENERATIONS = 75_000                                # run length
 LONG_P = [0.95, 1.05]                               # selection on the shares is weak near p = 1 ...
-LONG_GENERATIONS = 300_000                          # ... so these run longer
+LONG_GENERATIONS = 150_000                          # ... so these run twice as long
 RECORD_EVERY = 1000                                 # snapshot of the whole population every this many generations
 SEED_BASE = 1000                                    # seed of (p, s0) = SEED_BASE + 10 * p index + s0 index
 LOCAL_DIR = "/content" if os.path.isdir("/content") else "."    # where a run is written before it is copied
