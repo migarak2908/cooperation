@@ -13,14 +13,16 @@
 # D2 at (a, eps) for eps = 1e-4, 1e-3, 1e-2; runs that hit max_steps; one group per run and no pushes.
 # With --compare-x-min the grid is run again with x_min / 1e6 and changed end points are reported.
 #
-# Saves OUT_DIR/basin_maps.pdf (+ .png) and OUT_DIR/basin_maps_<panel>.csv
-# (start x1, x2, end x1, x2, label, stopped, on_diagonal).
+# Saves OUT_DIR/basin_maps_<panel>.csv (start x1, x2, end x1, x2, label, stopped, on_diagonal) and
+# OUT_DIR/basin_maps_settings.json (the panels, the starts and the engine settings used). The figure is
+# drawn from these by paper/plot_basin_maps.py.
 #
 # Usage:  python paper/basin_maps.py                       (50 x 50, into paper/figures)
 #         python paper/basin_maps.py --n 10 --out-dir DIR --compare-x-min
 
 import argparse
 import csv
+import json
 import os
 import sys
 from dataclasses import replace
@@ -31,12 +33,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jax
 import jax.numpy as jnp
 from scipy.optimize import brentq
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib import font_manager
-from matplotlib.colors import BoundaryNorm, ListedColormap
-from matplotlib.patches import Patch
 
 from coop.sim import engine, models, sweeps
 
@@ -53,13 +49,6 @@ ONE_GOOD_MIN = 0.01                                           # one good: the ot
 EPS = [1e-4, 1e-3, 1e-2]                                      # check 2: D2 at (a, eps)
 X_MIN_FACTOR = 1e-6                                           # --compare-x-min: x_min times this
 LABELS = ["x*", "zero", "full investment", "one good", "other"]
-COLOURS = ["#7fb3a6", "#e4e4e4", "#5a5a5a", "#d9531e", "#c9b6e4"]
-END_MARKER = dict(marker="o", ms=4, mfc="white", mec="black", mew=0.8, ls="none")
-XSTAR_MARKER = dict(marker="x", ms=5, color="black", mew=1.0, ls="none")
-MM = 1 / 25.4
-WIDTH_MM = 174
-FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]
-FONT_SIZE = 7
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = models.quadratic(flat_benefit=True)
@@ -204,62 +193,6 @@ def report_one_good(prm, ends, labels, s):
             print(f"    eps = {eps:g}: D2 = {g[1]:+.6e}  (D1 = {g[0]:+.3e})")
 
 
-# ---------- figure ----------
-
-def use_font():
-    installed = {f.name for f in font_manager.fontManager.ttflist}
-    font = next(f for f in FONTS if f in installed)
-    plt.rcParams.update({"font.family": "sans-serif", "font.sans-serif": [font], "mathtext.fontset": "custom",
-                         "mathtext.rm": font, "mathtext.it": f"{font}:italic", "font.size": FONT_SIZE,
-                         "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE, "ytick.labelsize": FONT_SIZE,
-                         "legend.fontsize": FONT_SIZE, "pdf.fonttype": 42, "ps.fonttype": 42,
-                         "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6})
-
-
-def edges(v):
-    mid = (v[1:] + v[:-1]) / 2
-    return np.concatenate([[v[0] - (mid[0] - v[0])], mid, [v[-1] + (v[-1] - mid[-1])]])
-
-
-def figure(results, axis, out, x_max):
-    use_font()
-    fig, axes = plt.subplots(2, 2, figsize=(WIDTH_MM * MM, WIDTH_MM * MM * 0.95), sharex=True, sharey=True)
-    cmap = ListedColormap(COLOURS)
-    norm = BoundaryNorm(np.arange(len(LABELS) + 1) - 0.5, len(LABELS))
-    e = edges(axis)
-    for i, row in enumerate(ROWS):
-        for j, col in enumerate(COLUMNS):
-            ax = axes[i, j]
-            res = results[(i, j)]
-            grid = np.array([LABELS.index(l) for l in res["labels"]]).reshape(len(axis), len(axis))  # [x2, x1]
-            ax.pcolormesh(e, e, grid, cmap=cmap, norm=norm, shading="flat", rasterized=True)
-            ax.plot([0, x_max], [0, x_max], color="black", lw=0.5, ls=(0, (3, 2)))
-            uniq = res["clusters"]
-            ax.plot(uniq[:, 0], uniq[:, 1], clip_on=False, zorder=5, **END_MARKER)
-            ax.plot([X_STAR], [X_STAR], zorder=6, **XSTAR_MARKER)
-            ax.set_xlim(0, x_max); ax.set_ylim(0, x_max); ax.set_aspect("equal")
-            ax.set_xticks([0, 0.25, 0.5]); ax.set_yticks([0, 0.25, 0.5])
-            if i == 0:
-                ax.set_title(f"$p = {col['p']:g}$, $q = {col['q']:g}$ (" + ("$p < q$" if col["p"] < col["q"] else "$q < p$") + ")",
-                             fontsize=FONT_SIZE)
-            if j == 1:
-                ax.text(1.04, 0.5, f"$b'_1 = {row['b1']:g}$, $b'_2 = {row['b2']:g}$", transform=ax.transAxes,
-                        rotation=-90, va="center", ha="left")
-            if i == 1:
-                ax.set_xlabel("Start and end, $x_1$")
-            if j == 0:
-                ax.set_ylabel("Start and end, $x_2$")
-    used = sorted({l for res in results.values() for l in res["labels"]}, key=LABELS.index)
-    handles = [Patch(facecolor=COLOURS[LABELS.index(l)], edgecolor="#7a7a7a", lw=0.3, label=l) for l in used]
-    handles += [plt.Line2D([], [], label="end point", **END_MARKER), plt.Line2D([], [], label="$x^*$", **XSTAR_MARKER)]
-    fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, bbox_to_anchor=(0.5, 0.0))
-    fig.tight_layout(rect=(0, 0.05, 0.97, 1))
-    fig.savefig(f"{out}.pdf", dpi=600)
-    fig.savefig(f"{out}.png", dpi=200)
-    plt.close(fig)
-    print(f"saved {out}.pdf\nsaved {out}.png")
-
-
 # ---------- main ----------
 
 def run_all(starts, s):
@@ -353,4 +286,17 @@ if __name__ == "__main__":
             if one2:
                 print(f"    one-good small coordinates now {min(one2):.3e} ... {max(one2):.3e}")
 
-    figure(results, axis, os.path.join(args.out_dir, "basin_maps"), s.x_max)
+    settings = dict(
+        model="quadratic", flat_benefit=True, x_star=X_STAR, rows=ROWS, columns=COLUMNS,
+        n=args.n, start_lo=START_LO, start_hi=START_HI,
+        engine={k: getattr(s, k) for k in ("x_min", "x_max", "tol", "max_steps", "time_step", "max_dt",
+                                           "chunk", "lam_min", "saddle_tol")},
+        classification=dict(round=ROUND, near=NEAR, one_good_min=ONE_GOOD_MIN),
+        panels=[dict(**ROWS[i], **COLUMNS[j], csv=f"basin_maps_{panel_name(ROWS[i], COLUMNS[j])}.csv",
+                     hit_step_limit=int((res["status"] == 2).sum()))
+                for (i, j), res in results.items()])
+    out = os.path.join(args.out_dir, "basin_maps_settings.json")
+    with open(out, "w") as f:
+        json.dump(settings, f, indent=1)
+    print(f"\nsaved {out}")
+    print(f"next: python paper/plot_basin_maps.py --dir {args.out_dir}")
