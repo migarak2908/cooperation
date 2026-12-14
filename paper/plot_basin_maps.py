@@ -1,9 +1,9 @@
 # Paper figure of the basin-of-attraction maps, drawn from what paper/basin_maps.py saves:
 # basin_maps_settings.json and one basin_maps_<panel>.csv per panel. Computes nothing new.
-#   2 x 2 panels (rows b1', b2'; columns p, q), each start a cell coloured by its end-point label; starts on
-#   the diagonal hatched; attractors (end points reached from starts off the diagonal) as filled circles;
-#   x* as a cross where it is not an attractor.
-# Also writes basin_maps_caption.txt (facts only) and prints a colour-vision check of the palette
+#   2 x 2 panels (rows b1', b2'; columns p, q), each start a cell coloured by its end-point label, the
+#   diagonal as a thin dashed line; no markers.
+# Also writes basin_maps_caption.txt (facts only, with every distinct end point per panel) and prints a
+# colour-vision check of the palette
 # (greyscale lightness and Machado et al. 2009 protan/deutan/tritan simulations, CIELAB distances).
 #
 # Usage:  python paper/plot_basin_maps.py                      (reads and writes paper/figures)
@@ -20,13 +20,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 from matplotlib.colors import BoundaryNorm, ListedColormap
-from matplotlib.lines import Line2D
-from matplotlib.patches import Patch, Rectangle
+from matplotlib.patches import Patch
 
 # ---------- settings ----------
 MM = 1 / 25.4
 WIDTH_MM = 180
-MARGIN_MM = dict(left=31, right=3, top=7, row_gap=7, col_gap=5, bottom=11, legend=10)   # legend: two rows
+MARGIN_MM = dict(left=39, right=3, top=7, row_gap=7, col_gap=5, bottom=11, legend=11)    # left: one-line row labels
 FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]   # first one installed is used, for mathtext too
 FONT_SIZE = 8
 TICK_SIZE = 7
@@ -38,16 +37,12 @@ COLOURS = {"x*": "#8cc0b2",                         # teal,   L* 74
            "zero": "#f3eee2",                       # cream,  L* 94
            "full investment": "#1d3557",            # navy,   L* 22
            "other": "#b39ddb"}                      # lilac (only if it occurs)
-LEGEND_NAMES = {"x*": "Ends at $x^*$", "one good": "Ends at one good", "zero": "Ends at zero investment",
-                "full investment": "Ends at full investment", "other": "Ends elsewhere"}
-HATCH = "//////"
-HATCH_WIDTH = 0.35
-HATCH_DARK, HATCH_LIGHT = "#000000", "#ffffff"      # hatch on light cells / on dark cells (L* below 45)
+LEGEND_TITLE = "End state"
+LEGEND_NAMES = {"x*": "$x^*$", "one good": "One good", "zero": "Zero investment",
+                "full investment": "Full investment", "other": "Other"}
+PRIME = r"\mathrm{′}"                          # the font's own prime glyph: mathtext's ' is a tiny raised tick
 DIAGONAL_STYLE = dict(color="#808080", lw=0.5, ls=(0, (3, 2)))
-ATTRACTOR = dict(marker="o", ms=4, mfc="black", mec="white", mew=0.6, ls="none")
-XSTAR = dict(marker="x", ms=4.5, color="black", mew=0.9, ls="none")
-MERGE = 0.005                                       # end points closer than this are one attractor
-NEAR = 1e-3                                         # x* is an attractor if one lies within this of it
+MERGE = 0.005                                       # caption: end points closer than this are one end point
 LETTERS = "abcd"
 
 
@@ -101,17 +96,18 @@ def read_panel(path):
                 diagonal=f("on_diagonal").astype(bool))
 
 
-def attractors(ends):
-    # end points merged within MERGE (greedy, in order of how many runs reach them); (k, 2) mean positions
+def end_points(ends, labels, diagonal):
+    # distinct end points: ends merged within MERGE (greedy); [(mean position, label, count, count from
+    # diagonal starts)] in order of first appearance
     groups = []
-    for e in ends:
+    for e, l, d in zip(ends, labels, diagonal):
         for g in groups:
-            if np.abs(np.mean(g, axis=0) - e).max() < MERGE:
-                g.append(e)
+            if g["label"] == l and np.abs(np.mean(g["ends"], axis=0) - e).max() < MERGE:
+                g["ends"].append(e); g["diagonal"] += int(d)
                 break
         else:
-            groups.append([e])
-    return np.array([np.mean(g, axis=0) for g in groups])
+            groups.append(dict(ends=[e], label=l, diagonal=int(d)))
+    return [(np.mean(g["ends"], axis=0), g["label"], len(g["ends"]), g["diagonal"]) for g in groups]
 
 
 # ---------- figure ----------
@@ -125,7 +121,7 @@ def use_font():
         "font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "axes.titlesize": FONT_SIZE,
         "xtick.labelsize": TICK_SIZE, "ytick.labelsize": TICK_SIZE, "legend.fontsize": FONT_SIZE,
         "axes.linewidth": FRAME_WIDTH, "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH,
-        "xtick.direction": "out", "ytick.direction": "out", "hatch.linewidth": HATCH_WIDTH,
+        "xtick.direction": "out", "ytick.direction": "out",
         "pdf.fonttype": 42, "ps.fonttype": 42})
 
 
@@ -146,19 +142,7 @@ def draw_panel(ax, d, x_star, x_max, used_labels):
     ax.pcolormesh(e, e, np.ma.masked_less(grid, 0), cmap=cmap,
                   norm=BoundaryNorm(np.arange(len(LABELS) + 1) - 0.5, len(LABELS)),
                   shading="flat", rasterized=True, antialiased=False, linewidth=0)
-    # hatched diagonal starts, hatch dark on light cells and light on dark ones
-    w = np.diff(e)
-    for (x1, x2), l in zip(d["start"][d["diagonal"]], d["label"][d["diagonal"]]):
-        k = idx[x1]
-        colour = HATCH_LIGHT if lightness(COLOURS[l]) < 45 else HATCH_DARK
-        ax.add_patch(Rectangle((e[k], e[k]), w[k], w[k], fill=False, hatch=HATCH, edgecolor=colour, lw=0))
     ax.plot([0, x_max], [0, x_max], zorder=3, **DIAGONAL_STYLE)
-
-    att = attractors(d["end"][~d["diagonal"]])
-    ax.plot(att[:, 0], att[:, 1], clip_on=False, zorder=6, **ATTRACTOR)
-    x_star_attractor = bool(np.any(np.abs(att - x_star).max(axis=1) <= NEAR)) if len(att) else False
-    if not x_star_attractor:
-        ax.plot([x_star], [x_star], clip_on=False, zorder=6, **XSTAR)
 
     ax.set_xlim(0, x_max); ax.set_ylim(0, x_max); ax.set_aspect("equal")
     ax.set_xticks(TICKS); ax.set_yticks(TICKS)
@@ -167,7 +151,6 @@ def draw_panel(ax, d, x_star, x_max, used_labels):
     for side in ax.spines.values():
         side.set_color("black")
     used_labels.update(d["label"])
-    return att, x_star_attractor
 
 
 def figure(settings, data, out):
@@ -179,7 +162,7 @@ def figure(settings, data, out):
     height = m["top"] + 2 * side + m["row_gap"] + m["bottom"] + m["legend"]
     fig = plt.figure(figsize=(WIDTH_MM * MM, height * MM))
 
-    used, notes, any_cross = set(), {}, False
+    used = set()
     axes = {}
     for i, row in enumerate(rows):
         for j, col in enumerate(cols):
@@ -188,9 +171,7 @@ def figure(settings, data, out):
             ax = fig.add_axes([x0 / WIDTH_MM, y0 / height, side / WIDTH_MM, side / height])
             axes[i, j] = ax
             d = data[i, j]
-            att, xa = draw_panel(ax, d, x_star, x_max, used)
-            any_cross |= not xa
-            notes[i, j] = (att, xa)
+            draw_panel(ax, d, x_star, x_max, used)
             if i == 0:
                 ax.set_title(rf"$p = {col['p']:g},\ q = {col['q']:g}$", pad=4)
             if i == 1:
@@ -205,27 +186,20 @@ def figure(settings, data, out):
                     fontweight="bold")
         # row label: horizontal, left of the row
         y_mid = (m["bottom"] + m["legend"] + (1 - i) * (side + m["row_gap"]) + side / 2) / height
-        fig.text(1.5 / WIDTH_MM, y_mid, rf"$b_1^{{\prime}} = {row['b1']:g}$," + "\n" + rf"$b_2^{{\prime}} = {row['b2']:g}$",
-                 ha="left", va="center", linespacing=1.6)
+        fig.text(1.5 / WIDTH_MM, y_mid, rf"$b{PRIME}_1 = {row['b1']:g},\ b{PRIME}_2 = {row['b2']:g}$", ha="left", va="center")
 
-    # two rows (basins, then markers): all seven entries at FONT_SIZE don't fit in one row at WIDTH_MM
     labels = [l for l in LABELS if l in used]
-    basins = [Patch(facecolor=COLOURS[l], edgecolor="#7a7a7a", lw=0.3, label=LEGEND_NAMES[l]) for l in labels]
-    markers = [Line2D([], [], label="Attractor", **ATTRACTOR)]
-    if any_cross:
-        markers.append(Line2D([], [], label=r"$x^*$ (not an attractor)", **XSTAR))
-    markers.append(Patch(facecolor="white", edgecolor=HATCH_DARK, hatch=HATCH, lw=0.3, label="Start on diagonal"))
-    style = dict(loc="lower center", frameon=False, handlelength=1.3, handleheight=1.1, handletextpad=0.4,
-                 columnspacing=1.5, borderaxespad=0.2)
-    fig.add_artist(fig.legend(handles=basins, ncol=len(basins), bbox_to_anchor=(0.5, 4.5 / height), **style))
-    fig.legend(handles=markers, ncol=len(markers), bbox_to_anchor=(0.5, 0.0), **style)
+    handles = [Patch(facecolor=COLOURS[l], edgecolor="#7a7a7a", lw=0.3, label=LEGEND_NAMES[l]) for l in labels]
+    fig.legend(handles=handles, title=LEGEND_TITLE, title_fontsize=FONT_SIZE, ncol=len(handles), loc="lower center",
+               bbox_to_anchor=(0.5, 0.0), frameon=False, handlelength=1.3, handleheight=1.1, handletextpad=0.4,
+               columnspacing=1.5, borderaxespad=0.2)
 
     fig.savefig(f"{out}.pdf", dpi=600)
     fig.savefig(f"{out}.png", dpi=300)
     plt.close(fig)
     print(f"figure: {WIDTH_MM} x {height:.0f} mm")
     print(f"saved {out}.pdf\nsaved {out}.png")
-    return labels, notes
+    return labels
 
 
 # ---------- caption ----------
@@ -251,11 +225,16 @@ def caption(settings, data):
         f"after {eng['max_steps']} steps.",
         "Runs that reached the step limit: " + "; ".join(
             f"({LETTERS[2 * i + j]}) {int((~data[i, j]['stopped']).sum())}" for i in range(len(rows)) for j in range(len(cols))) + ".",
-        "Each start is coloured by the label of its end point; attractors (filled circles) are the end points "
-        "reached from starts off the diagonal; the cross marks x* where it is not an attractor.",
-        "Starts on the diagonal (x1 = x2) are hatched: by symmetry their trajectories stay on the diagonal, "
-        "so their end points do not show the basin of a perturbed population.",
+        "Each start is coloured by the label of its end point; the dashed line is the diagonal x1 = x2. "
+        "Starts exactly on the diagonal remain on it by symmetry.",
+        "Distinct end points (merged within " + f"{MERGE:g}" + "; number of starts reaching each, of which on the diagonal):",
     ]
+    for i in range(len(rows)):
+        for j in range(len(cols)):
+            d = data[i, j]
+            pts = end_points(d["end"], d["label"], d["diagonal"])
+            lines.append(f"({LETTERS[2 * i + j]}) " + "; ".join(
+                f"({e[0]:.3f}, {e[1]:.3f}) {l}, {n} starts ({k} on the diagonal)" for e, l, n, k in pts) + ".")
     return "\n\n".join(lines) + "\n"
 
 
@@ -280,11 +259,8 @@ if __name__ == "__main__":
         if unknown:
             raise SystemExit(f"{panel['csv']}: labels not in LABELS: {sorted(unknown)}")
 
-    labels, notes = figure(settings, data, os.path.join(out_dir, "basin_maps"))
+    labels = figure(settings, data, os.path.join(out_dir, "basin_maps"))
     print("legend labels: " + ", ".join(labels))
-    for (i, j), (att, xa) in notes.items():
-        print(f"  ({LETTERS[2 * i + j]}) attractors: " + ", ".join(f"({a:.3f}, {b:.3f})" for a, b in att)
-              + ("; x* is an attractor" if xa else "; x* drawn as a cross"))
     colour_check(labels)
     cap = os.path.join(out_dir, "basin_maps_caption.txt")
     open(cap, "w").write(caption(settings, data))
