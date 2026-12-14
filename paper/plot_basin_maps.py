@@ -37,9 +37,9 @@ COLOURS = {"x*": "#8cc0b2",                         # teal,   L* 74
            "zero": "#f3eee2",                       # cream,  L* 94
            "full investment": "#1d3557",            # navy,   L* 22
            "other": "#b39ddb"}                      # lilac (only if it occurs)
-LEGEND_TITLE = "End state"
-LEGEND_NAMES = {"x*": "$x^*$", "one good": "One good", "zero": "Zero investment",
-                "full investment": "Full investment", "other": "Other"}
+LEGEND_TITLE = "Converges to"
+LEGEND_NAMES = {"x*": "Balanced singular point", "one good": "One good", "zero": "No investment",
+                "full investment": "Maximum investment", "other": "Other"}
 PRIME = r"\mathrm{′}"                          # the font's own prime glyph: mathtext's ' is a tiny raised tick
 DIAGONAL_STYLE = dict(color="#808080", lw=0.5, ls=(0, (3, 2)))
 MERGE = 0.005                                       # caption: end points closer than this are one end point
@@ -225,8 +225,8 @@ def caption(settings, data):
         f"after {eng['max_steps']} steps.",
         "Runs that reached the step limit: " + "; ".join(
             f"({LETTERS[2 * i + j]}) {int((~data[i, j]['stopped']).sum())}" for i in range(len(rows)) for j in range(len(cols))) + ".",
-        "Each start is coloured by the label of its end point; the dashed line is the diagonal x1 = x2. "
-        "Starts exactly on the diagonal remain on it by symmetry.",
+        "Colours show where the monomorphic dynamics converge from each start, without branching. "
+        "Starts exactly on the diagonal remain on it by symmetry. The dashed line is the diagonal x1 = x2.",
         "Distinct end points (merged within " + f"{MERGE:g}" + "; number of starts reaching each, of which on the diagonal):",
     ]
     for i in range(len(rows)):
