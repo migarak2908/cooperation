@@ -160,6 +160,7 @@ widths, `letter()` for panel labels):
 | `make_outcome_grid.py DIR/outcome_classification.csv [--width double]` | that CSV | `outcome_grid.pdf/.png` next to it: the outcome of every replicate over (p, s0) |
 | `basin_maps.py [--n 50] [--out-dir DIR] [--compare-x-min]` | none (runs the engine; needs jax, scipy) | `basin_maps_*.csv` and `basin_maps_settings.json`: where the monomorphic dynamics converge from each start |
 | `plot_basin_maps.py [--dir DIR]` | those files | `basin_maps.pdf/.png` and `basin_maps_caption.txt` |
+| `oss_outcomes.py DIR/oss.npz [--panel b2=1.5] [--replicate K]` | `oss.npz` from `run_oss_sweep.py` | one panel's grid coloured by OSS label (most common over replicates), as `pq_outcomes.py`, legend below; `oss_outcomes_<panel>.pdf/.png` next to it |
 
 ## Adding things
 
@@ -174,6 +175,7 @@ widths, `letter()` for panel labels):
 run_simulation.py         adaptive dynamics over a sweep -> results_<tag>.npz
 run_individual_sim.py     individual-based simulation -> .npz
 run_oss.py                oligomorphic stochastic simulation -> .npz
+run_oss_sweep.py          the OSS over a sweep (like run_simulation.py), batched and resumable -> DIR/oss.npz
 analyse_individual.py     figures from individual-based files
 coop/
   sim/                    the simulation (needs jax)
