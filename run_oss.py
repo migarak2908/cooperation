@@ -1,4 +1,5 @@
 import argparse
+import os
 import time
 
 import numpy as np
@@ -24,8 +25,11 @@ Saves per run (leading replicate axis if --replicates > 1):
   z, f                     final strains (max_strains + 1 slots, unused f = 0)
   n_proposals, status      proposals drawn (not time); 1 finished, 2 capped, 3 overflow (> --max-strains)
   n_accepted               accepted invasions
-  n_unsettled              invasions whose replicator dynamics hadn't settled after 10^6 steps
-  n_polish_failed          invasions where the linear solve gave a non-positive frequency (replicator kept)
+  n_unsettled              invasions whose replicator dynamics hit the 10^6-step safety net
+  n_polish_skipped         invasions where the linear solve gave a non-positive frequency (replicator kept)
+  seconds_proposing, seconds_replicator   wall time proposing (with the bound and checks) / replicator step
+Replicates run one after another; each is saved to OUT_repNNN.npz as soon as it finishes, and a rerun
+with the same --out skips those (they must have the same settings). OUT.npz collects all at the end.
   n_violations, max_violation_s   removed strains that could still invade, and the largest such s
   n_bound_raises           proposals with s above the bound (bound raised, rest of the batch discarded)
   max_replicator_steps     most replicator steps any invasion needed
@@ -61,7 +65,7 @@ if __name__ == "__main__":
     ap.add_argument("--start", type=float, nargs=2, default=ibs.START, metavar=("X1", "X2"),
                     help="the single starting strain")
     ap.add_argument("--mutation-std", type=float, default=MUTATION_STD, help="sigma of each good's mutation step")
-    ap.add_argument("--replicates", type=int, default=1, help="independent runs in parallel (leading axis if > 1)")
+    ap.add_argument("--replicates", type=int, default=1, help="independent runs, one after another (leading axis if > 1)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-strains", type=int, default=MAX_STRAINS)
     ap.add_argument("--check-every", type=int, default=CHECK_EVERY, help="proposals between stopping checks")
@@ -95,31 +99,62 @@ if __name__ == "__main__":
     keys = jnp.stack([key] + [jax.random.fold_in(key, r) for r in range(1, R)])
     run = oss.make_oss(model.payoff, prm, args.mutation_std, x_max, args.max_strains,
                        args.check_every, args.max_proposals, args.record_every)
-    t = time.time()
-    out = jax.jit(jax.vmap(run, in_axes=(0, None)))(keys, jnp.array(args.start, jnp.float64))
-    out = {k: np.asarray(v) for k, v in out.items()}
-    seconds = time.time() - t
+    meta = dict(model=model.tag, **prm, x_max=x_max, start=np.array(args.start), mutation_std=args.mutation_std,
+                seed=args.seed, max_strains=args.max_strains, check_every=args.check_every,
+                max_proposals=args.max_proposals, record_every=args.record_every, eps=oss.EPS,
+                f_extinct=oss.F_EXTINCT, g_tol=oss.G_TOL, s_tol=oss.S_TOL,
+                note="n_proposals counts proposals, not time: acceptance is s / bound, "
+                     "bound a local, changing upper bound on s")
 
-    print(f"\n{R} run(s) in {seconds:.1f} s (including compilation)")
-    print(f"{'rep':>3} {'status':>8} {'proposals':>11} {'accepted':>8} {'unsettled':>9} {'viol':>4} "
-          f"{'polish!':>7} {'raises':>6} {'->1':>3}  final strains by side: share at mean (x1, x2) [strains]")
+    def same(a, b):
+        a, b = np.asarray(a), np.asarray(b)
+        return a.shape == b.shape and (np.array_equal(a, b) if a.dtype.kind in "USO" else np.allclose(a, b))
+
+    # one file per replicate, written as soon as it finishes (to a temporary name, then renamed, so a
+    # stopped run never leaves a half-written file); a rerun with the same --out skips the ones saved
+    stem = args.out[:-4] if args.out.endswith(".npz") else args.out
+    rep_file = lambda r: f"{stem}_rep{r:03d}.npz"
+    start = jnp.array(args.start, jnp.float64)
+    results = {}
+    t_all = time.time()
+    for r in range(R):
+        if os.path.exists(rep_file(r)):
+            d = dict(np.load(rep_file(r), allow_pickle=False))
+            changed = [k for k, v in meta.items() if k not in d or not same(d[k], v)]
+            if changed:
+                raise SystemExit(f"{rep_file(r)} was saved with other settings ({', '.join(changed)}); "
+                                 f"use another --out or delete it")
+            print(f"replicate {r}: already saved in {rep_file(r)}, skipped")
+            results[r] = d
+            continue
+        t = time.time()
+        out = run(keys[r], start)
+        tmp = rep_file(r)[:-4] + ".part.npz"
+        np.savez(tmp, **out, **meta, replicate=r)
+        os.replace(tmp, rep_file(r))
+        print(f"replicate {r}: {oss.STATUS_NAMES[int(out['status'])]} after {int(out['n_proposals'])} proposals, "
+              f"{time.time() - t:.1f} s; saved {rep_file(r)}", flush=True)
+        results[r] = {**out, **meta}
+    seconds = time.time() - t_all
+    keys_out = [k for k in results[0] if k not in meta and k != "replicate"]
+    out = {k: np.stack([np.asarray(results[r][k]) for r in range(R)]) for k in keys_out}
+
+    print(f"\n{R} run(s); {seconds:.1f} s this session (including compilation)")
+    print(f"{'rep':>3} {'status':>8} {'proposals':>11} {'accepted':>8} {'unsettled':>9} {'polish skip':>11} {'viol':>4} "
+          f"{'raises':>6} {'->1':>3} {'t propose':>9} {'t replic':>8}  final strains by side: share at mean (x1, x2) [strains]")
     for r in range(R):
         print(f"{r:>3} {oss.STATUS_NAMES[int(out['status'][r])]:>8} {out['n_proposals'][r]:>11} "
-              f"{out['n_accepted'][r]:>8} {out['n_unsettled'][r]:>9} {out['n_violations'][r]:>4} "
-              f"{out['n_polish_failed'][r]:>7} {out['n_bound_raises'][r]:>6} {out['n_back_to_one'][r]:>3}  "
+              f"{out['n_accepted'][r]:>8} {out['n_unsettled'][r]:>9} {out['n_polish_skipped'][r]:>11} "
+              f"{out['n_violations'][r]:>4} {out['n_bound_raises'][r]:>6} {out['n_back_to_one'][r]:>3} "
+              f"{out['seconds_proposing'][r]:>8.1f}s {out['seconds_replicator'][r]:>7.1f}s  "
               f"{describe(out['z'][r], out['f'][r])}")
     n = lambda k: int(out[k].sum())
     print(f"capped: {int((out['status'] == oss.CAPPED).sum())}, overflow: {int((out['status'] == oss.OVERFLOW).sum())}, "
           f"unsettled invasions: {n('n_unsettled')}, violations: {n('n_violations')}"
           + (f" (largest s {out['max_violation_s'].max():.2e})" if n('n_violations') else "")
-          + f", failed polishes: {n('n_polish_failed')}, bound raises: {n('n_bound_raises')}, "
+          + f", polish skipped: {n('n_polish_skipped')}, bound raises: {n('n_bound_raises')}, "
           f"most replicator steps: {int(out['max_replicator_steps'].max())}")
 
     squeeze = (lambda a: a[0]) if R == 1 else (lambda a: a)
-    np.savez(args.out, **{k: squeeze(v) for k, v in out.items()}, model=model.tag, **prm,
-             x_max=x_max, start=np.array(args.start), mutation_std=args.mutation_std, replicates=R, seed=args.seed,
-             max_strains=args.max_strains, check_every=args.check_every, max_proposals=args.max_proposals,
-             record_every=args.record_every, eps=oss.EPS, f_extinct=oss.F_EXTINCT, g_tol=oss.G_TOL,
-             s_tol=oss.S_TOL, note="n_proposals counts proposals, not time: acceptance is s / bound, "
-             "bound a local, changing upper bound on s", seconds=seconds)
-    print(f"saved {args.out}")
+    np.savez(args.out, **{k: squeeze(v) for k, v in out.items()}, **meta, replicates=R)
+    print(f"saved {args.out} (all replicates)")
