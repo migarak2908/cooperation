@@ -1,13 +1,14 @@
-# Paper figure: outcomes where the balanced singular point x* is reached. Left: the (q, b2') plane
-# coloured by what the engine's runs split into (specialisation.outcome), from a results file of the
-# reached sweep run with --start-x-star, with the analytic lines q = (p + 1)/2 and b2' = 1 in black and a
-# numbered star at each example point. Right: a 2 x 2 grid, one panel per example point, placed as on
-# the map (1 top left, 2 top right, 4 bottom left, 3 bottom right): the final individual-based
-# populations (run_individual_sim.py --record full) of every replicate as dots, one shade per replicate,
-# the engine's final groups at that point as crosses, and the diagonal dashed.
-# Saves paper/figures/reached_region.pdf.
-#
-# Usage:  python paper/reached_region.py RESULTS.npz [--ibs A.npz B.npz C.npz D.npz]
+"""Paper figure: outcomes where the balanced singular point x* is reached. Left: the (q, b2') plane
+coloured by what the engine's runs split into (specialisation.outcome), from a results file of the
+reached sweep run with --start-x-star, with the analytic lines q = (p + 1)/2 and b2' = 1 in black and a
+numbered star at each example point. Right: a 2 x 2 grid, one panel per example point, placed as on
+the map (1 top left, 2 top right, 4 bottom left, 3 bottom right): the final individual-based
+populations (run_individual_sim.py --record full) of every replicate as dots, one shade per replicate,
+the engine's final groups at that point as crosses, and the diagonal dashed.
+Saves paper/figures/reached_region.pdf.
+
+Usage:  python paper/reached_region.py RESULTS.npz [--ibs A.npz B.npz C.npz D.npz]
+"""
 
 import argparse
 import os
@@ -18,7 +19,7 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import DOUBLE, letter, plt
+from style import DOUBLE, edges, journal, letter, plt
 from coop.analysis import individual, results, specialisation
 
 IBS = [f"ibs_reached_{k}.npz" for k in (1, 2, 3, 4)]       # example points 1-4
@@ -30,19 +31,16 @@ LIM_STEP = 0.05                                             # the small panels' 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures", "reached_region.pdf")
 
 
-def edges(v):
-    step = v[1] - v[0]
-    return np.concatenate([v - step / 2, [v[-1] + step / 2]])
-
-
 def nearest(axis, value, name):
+    """Index of the grid value nearest to value (warns if it isn't on the grid)."""
     i = np.abs(axis - value).argmin()
     if not np.isclose(axis[i], value, atol=1e-6):
         print(f"warning: {name} = {value:g} is not on the grid; using {axis[i]:g}")
     return i
 
 
-if __name__ == "__main__":
+def main():
+    journal()
     ap = argparse.ArgumentParser(description="figure of the outcomes where x* is reached")
     ap.add_argument("results", help="results file of the reached sweep (run_simulation.py --start-x-star)")
     ap.add_argument("--ibs", nargs=4, default=IBS, help="the four example points' files, in the order 1 2 3 4")
@@ -124,3 +122,7 @@ if __name__ == "__main__":
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, bbox_inches="tight")
     print(f"saved {args.out}")
+
+
+if __name__ == "__main__":
+    main()

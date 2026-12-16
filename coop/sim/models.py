@@ -1,12 +1,16 @@
-# Payoff models. A model is the payoff P(y, x, prm) of an individual investing y = (y1, y2) whose
-# partner invests x, with prm a dict of parameter values, plus its parameter names, default settings,
-# payoff checks and default sweep. Gradients and Hessians come from jax, so a model only needs its payoff.
-#
-# To add a model: write a function like quadratic below that returns a Model, and add it to MODELS.
-# Options (e.g. flat_benefit) are its keyword arguments; add them to OPTIONS for a command-line flag.
+"""Payoff models.
+
+A model is the payoff P(y, x, prm) of an individual investing y = (y1, y2) whose partner invests x, with
+prm a dict of parameter values, plus its parameter names, default settings, payoff checks and default
+sweep. Gradients and Hessians come from jax, so a model only needs its payoff.
+
+To add a model, write a function like `quadratic` that returns a Model and add it to MODELS. Its options
+(e.g. flat_benefit) are its keyword arguments; add them to OPTIONS for a command-line flag.
+"""
 
 from dataclasses import dataclass, field
 from typing import Callable
+
 import jax.numpy as jnp
 
 
@@ -23,22 +27,22 @@ class Model:
 
     @property
     def tag(self):
-        # name plus the options that are on, e.g. quadratic_flat
-        short = dict(flat_benefit="flat", flat_cost="flatcost")
-        return "_".join([self.name] + [short[k] for k, v in self.options.items() if v])
+        """Name plus the options that are on, e.g. quadratic_flat."""
+        short = {"flat_benefit": "flat", "flat_cost": "flatcost"}
+        return "_".join([self.name] + [short[k] for k, on in self.options.items() if on])
 
 
-# power (generalised) mean of a and b
-M = lambda pow, a, b: ((a ** pow + b ** pow) / 2) ** (1 / pow)
+def power_mean(r, a, b):
+    """Generalised mean of a and b with exponent r."""
+    return ((a ** r + b ** r) / 2) ** (1 / r)
 
-
-# ---------- quadratic: b1' Mp - b2' Mp^2 - Mq + Mq^2 ----------
 
 def quadratic(flat_benefit=False, flat_cost=False):
+    """b1' Mp - b2' Mp^2 - Mq + Mq^2."""
     def P(y, x, prm):
         b1, b2, p, q = prm["b1"], prm["b2"], prm["p"], prm["q"]
-        Mp = M(p, x[..., 0] + y[..., 0], x[..., 1] + y[..., 1])     # the pair's totals per good
-        Mq = M(q, y[..., 0], y[..., 1])                              # own investment only
+        Mp = power_mean(p, x[..., 0] + y[..., 0], x[..., 1] + y[..., 1])     # the pair's totals per good
+        Mq = power_mean(q, y[..., 0], y[..., 1])                              # own investment only
         # the benefit peaks at Mp = b1 / (2 b2); b2 can be 0, so a safe divisor keeps NaNs out of the gradients
         peak = jnp.where(b2 > 0, b1 / (2 * jnp.where(b2 > 0, b2, 1.0)), jnp.inf)
         m = jnp.minimum(Mp, peak) if flat_benefit else Mp
@@ -46,9 +50,9 @@ def quadratic(flat_benefit=False, flat_cost=False):
         c = jnp.minimum(Mq, 0.5) if flat_cost else Mq
         return b1 * m - b2 * m ** 2 - c + c ** 2
 
-    # expected values without and with each flat option (none, flat benefit, flat cost, both):
-    # the second case is just past the benefit's peak (Mp = 1.414, peak 1.333), the third well past it
-    # (Mp = 1, peak 0.8), the fourth past both (Mp = 2, peak 1.333; Mq = 1, peak 0.5)
+    # expected values without and with each flat option (none, flat benefit, flat cost, both): the second
+    # case is just past the benefit's peak (Mp = 1.414, peak 1.333), the third well past it (Mp = 1,
+    # peak 0.8), the fourth past both (Mp = 2, peak 1.333; Mq = 1, peak 0.5)
     pick = lambda values: values[flat_benefit + 2 * flat_cost]
     prm = lambda b1, b2, p, q: dict(b1=b1, b2=b2, p=p, q=q)
     checks = [((0.5, 0.5), (0.5, 0.5), prm(2.0, 0.75, 1.0, 1.0), pick((1.0, 1.0, 1.0, 1.0))),
@@ -62,13 +66,12 @@ def quadratic(flat_benefit=False, flat_cost=False):
                  settings=dict(x_max=0.5))
 
 
-# ---------- exponential: b (1 - exp(-Mp / beta)) - (1 - exp(-Mq)) ----------
-
 def exponential():
+    """b (1 - exp(-Mp / beta)) - (1 - exp(-Mq))."""
     def P(y, x, prm):
         b, beta, p, q = prm["b"], prm["beta"], prm["p"], prm["q"]
-        Mp = M(p, x[..., 0] + y[..., 0], x[..., 1] + y[..., 1])
-        Mq = M(q, y[..., 0], y[..., 1])
+        Mp = power_mean(p, x[..., 0] + y[..., 0], x[..., 1] + y[..., 1])
+        Mq = power_mean(q, y[..., 0], y[..., 1])
         return b * (1 - jnp.exp(-Mp / beta)) - (1 - jnp.exp(-Mq))
 
     prm = lambda b, beta, p, q: dict(b=b, beta=beta, p=p, q=q)
@@ -94,7 +97,7 @@ OPTIONS = {
 
 
 def make_model(name, **options):
-    # the model with the given options; an option the model doesn't have is an error
+    """The model with the given options; an option the model doesn't have is an error."""
     try:
         return MODELS[name](**options)
     except TypeError:
@@ -102,9 +105,10 @@ def make_model(name, **options):
 
 
 def check_payoff(model):
+    """Print and assert the model's payoff checks."""
     for y, x, prm, expected in model.checks:
         got = float(model.payoff(jnp.array(y), jnp.array(x), prm))
+        ok = abs(got - expected) < 1e-3
         values = ", ".join(f"{k}={v}" for k, v in prm.items())
-        print(f"  {'ok' if abs(got - expected) < 1e-3 else 'FAILED':6s} P(y={y}, x={x}, {values}) = {got:.4f} "
-              f"(expected {expected})")
-        assert abs(got - expected) < 1e-3
+        print(f"  {'ok' if ok else 'FAILED':6s} P(y={y}, x={x}, {values}) = {got:.4f} (expected {expected})")
+        assert ok

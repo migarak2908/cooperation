@@ -1,13 +1,15 @@
-# Figures from run_individual_sim.py files, saved in --out-dir under the file's name:
-#   --record full:     each good's investment distribution across generations (<name>.png, replicate
-#                      --replicate), and with --video every individual in the (x1, x2) plane (<name>.mp4);
-#                      prints, per replicate, whether the population has settled (settled_table)
-#   --record summary:  one row per replicate: u and v histograms, var u and var v, the fractions at 0 and
-#                      x_max (<name>.pdf), and a table of the direction in which each replicate split first
-# u = (x1 + x2)/sqrt(2) is total investment, v = (x1 - x2)/sqrt(2) allocation between the goods.
-#
-# Usage:  python analyse_individual.py individual_sim.npz [--video]
-#         python analyse_individual.py pilot_*.npz --out-dir pilot_figs
+"""Figures from run_individual_sim.py files, saved in --out-dir under the file's name.
+
+  --record full:     each good's investment distribution across generations (<name>.png, replicate
+                     --replicate), and with --video every individual in the (x1, x2) plane (<name>.mp4);
+                     prints, per replicate, whether the population has settled (settled_table)
+  --record summary:  one row per replicate: u and v histograms, var u and var v, the fractions at 0 and
+                     x_max (<name>.pdf), and a table of the direction in which each replicate split first
+u = (x1 + x2)/sqrt(2) is total investment, v = (x1 - x2)/sqrt(2) allocation between the goods.
+
+Usage:  python analyse_individual.py individual_sim.npz [--video]
+        python analyse_individual.py pilot_*.npz --out-dir pilot_figs
+"""
 
 import argparse
 import os
@@ -24,7 +26,7 @@ LEAN_TOL = 0.05            # settled_table: |x1 - x2| above this leans to one go
 
 
 def split(var_u, var_v, gen, threshold):
-    # (direction, generation, mean var_u/var_v over the BEFORE records before the split, or the last BEFORE)
+    """(direction, generation, mean var_u/var_v over the BEFORE records before the split, or the last BEFORE)."""
     sd_u, sd_v = np.sqrt(var_u), np.sqrt(var_v)
     over = (sd_u > threshold) | (sd_v > threshold)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -37,10 +39,10 @@ def split(var_u, var_v, gen, threshold):
 
 
 def settled_table(history, record_every):
-    # history: (replicate, record, individual, 2). Individuals grouped by lean (good 1: x1 - x2 > LEAN_TOL,
-    # good 2: < -LEAN_TOL, else balanced); each group's share and mean (x1, x2), and the 10/50/90%
-    # quantiles of x1 + x2, in the first and second half of the last SETTLE_WINDOW of records. Settled:
-    # the changes are small next to the differences between groups
+    """Has each replicate settled? history: (replicate, record, individual, 2). Individuals grouped by lean
+    (good 1: x1 - x2 > LEAN_TOL, good 2: < -LEAN_TOL, else balanced); each group's share and mean (x1, x2),
+    and the 10/50/90% quantiles of x1 + x2, in the first and second half of the last SETTLE_WINDOW of
+    records. Settled: the changes are small next to the differences between groups."""
     T = history.shape[1]
     w = max(2, round(SETTLE_WINDOW * T))
     halves = history[:, T - w:T - w // 2], history[:, T - w // 2:]
@@ -102,7 +104,27 @@ def split_table(d, gen, threshold):
         print(f"{r:>4} {direction:>10} {'-' if g is None else g:>11} {ratio:>12.3g} {boundary:>18.3f}")
 
 
-if __name__ == "__main__":
+def full_figures(d, name, out, args):
+    every, x_max = int(d["record_every"]), float(d["x_max"])
+    if not 0 <= args.replicate < len(d["final"]):
+        raise SystemExit(f"{name}: --replicate {args.replicate}, but it has {len(d['final'])} replicate(s)")
+    history = np.concatenate([d["pop0"][args.replicate][None], d["history"][args.replicate]])   # generation 0 first
+    lines, e = regimes.caption(d, os.path.basename(name).removesuffix(".npz"), args.replicate)
+    individual.plot_population(history, every, x_max, out + ".png", caption=lines, x_star=e["x_star"])
+    if args.video:
+        individual.population_video(history, every, x_max, out + ".mp4", args.fps, caption=lines, x_star=e["x_star"])
+    print(f"\n{name}:\n  " + "\n  ".join(lines))
+    settled_table(d["history"], every)
+
+
+def summary_figures(d, name, out, args):
+    gen = int(d["record_every"]) * np.arange(1, d["var_u"].shape[1] + 1)
+    summary_figure(d, gen, out + ".pdf", args.sd_threshold)
+    print(f"\n{name} (rho = {float(d['rho']):g}, split at sd > {args.sd_threshold:g}) -> {out}.pdf")
+    split_table(d, gen, args.sd_threshold)
+
+
+def main():
     ap = argparse.ArgumentParser(description="figures from run_individual_sim.py files")
     ap.add_argument("files", nargs="+")
     ap.add_argument("--out-dir", default=".")
@@ -116,20 +138,9 @@ if __name__ == "__main__":
     for name in args.files:
         d = individual.load(name)
         out = os.path.join(args.out_dir, os.path.basename(name).removesuffix(".npz"))
-        every, x_max = int(d["record_every"]), float(d["x_max"])
-        if str(d["record"]) == "full":
-            if not 0 <= args.replicate < len(d["final"]):
-                raise SystemExit(f"{name}: --replicate {args.replicate}, but it has {len(d['final'])} replicate(s)")
-            history = np.concatenate([d["pop0"][args.replicate][None], d["history"][args.replicate]])   # generation 0 first
-            lines, e = regimes.caption(d, os.path.basename(name).removesuffix(".npz"), args.replicate)
-            individual.plot_population(history, every, x_max, out + ".png", caption=lines, x_star=e["x_star"])
-            if args.video:
-                individual.population_video(history, every, x_max, out + ".mp4", args.fps, caption=lines,
-                                            x_star=e["x_star"])
-            print(f"\n{name}:\n  " + "\n  ".join(lines))
-            settled_table(d["history"], every)
-        else:
-            gen = every * np.arange(1, d["var_u"].shape[1] + 1)
-            summary_figure(d, gen, out + ".pdf", args.sd_threshold)
-            print(f"\n{name} (rho = {float(d['rho']):g}, split at sd > {args.sd_threshold:g}) -> {out}.pdf")
-            split_table(d, gen, args.sd_threshold)
+        figures = full_figures if str(d["record"]) == "full" else summary_figures
+        figures(d, name, out, args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,9 +1,12 @@
-# What theory expects of an individual-based run, from its parameters: the regime of the total (u) and the
-# allocation (v) at the balanced singular point (x*, x*), and the outcome table's prediction. Needs numpy only.
-#
-# x* = (b1' - 1)/(4 b2' - 2) in each good. Total: b2' > 1 evolutionarily stable, 1/2 < b2' < 1 branching,
-# b2' < 1/2 not convergence stable. Allocation: convergence stable iff q > p, evolutionarily stable iff
-# q > (p + 1)/2. Curvatures are measured on the quadratic payoff with the flat benefit (as the simulation uses).
+"""What theory expects of an individual-based run, from its parameters: the regime of the total (u) and
+the allocation (v) at the balanced singular point (x*, x*), and the outcome table's prediction. Needs
+numpy only.
+
+x* = (b1' - 1)/(4 b2' - 2) in each good. Total: b2' > 1 evolutionarily stable, 1/2 < b2' < 1 branching,
+b2' < 1/2 not convergence stable. Allocation: convergence stable iff q > p, evolutionarily stable iff
+q > (p + 1)/2. Curvatures are measured on the quadratic payoff with the flat benefit (as the simulation
+uses).
+"""
 
 import numpy as np
 
@@ -22,7 +25,7 @@ def _payoff(y, x, b1, b2, p, q):
 
 
 def curvatures(b1, b2, p, q, h=1e-4):
-    # at (x*, x*), for e = u and v: (mutant curvature e'H_yy e: ES if < 0, + e'H_yx e: CS if < 0)
+    """At (x*, x*), for e = u and v: (mutant curvature e'H_yy e: ES if < 0, plus e'H_yx e: CS if < 0)."""
     s = (b1 - 1) / (4 * b2 - 2)
     X = np.array([s, s])
     out = {}
@@ -35,7 +38,7 @@ def curvatures(b1, b2, p, q, h=1e-4):
 
 
 def expectation(b1, b2, p, q, start, start_sd=0.0, x_max=0.5):
-    # dict: x_star, total, allocation, expected, how ("predict" or "simulate"), curv (or None)
+    """dict: x_star, total, allocation, expected, how ("predict" or "simulate"), curv (or None)."""
     b1, b2, p, q = float(b1), float(b2), float(p), float(q)
     x1, x2 = (float(v) for v in start)
     balanced = abs(x1 - x2) < BALANCED_TOL
@@ -107,7 +110,7 @@ def expectation(b1, b2, p, q, start, start_sd=0.0, x_max=0.5):
 
 
 def caption(d, name=None, replicate=None):
-    # caption lines for a loaded run_individual_sim.py file d
+    """Caption lines for a loaded run_individual_sim.py file d, and its expectation."""
     get = lambda k, default: float(d[k]) if k in d else default      # older files lack some settings
     start, sd = d["start"], get("start_sd", 0.0)
     e = expectation(d["b1"], d["b2"], d["p"], d["q"], start, sd, float(d["x_max"]))

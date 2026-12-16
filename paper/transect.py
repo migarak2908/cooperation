@@ -1,14 +1,15 @@
-# Paper figures: a transect in q from run_individual_sim.py --record summary --replicates R files
-# (transect/q*.npz, compared with pilot/q*.npz). Per file and replicate it prints q, the mean
-# individual lean (mean of |z1 - z2| / (z1 + z2), leaving out individuals with z1 + z2 = 0), the
-# population lean |m1 - m2| / (m1 + m2) and the number of individuals at 0 in each good (last record).
-# Then, for COMPARE_Q, the transect and pilot leans side by side, averaged over replicates.
-# Saves paper/figures/transect.pdf (both leans against q, transect files only, one dot per replicate),
-# transect_scatter.pdf (replicate 0's final population for SCATTER_Q) and transect_settling.pdf
-# (var_v against generation, replicate 0, one line per q, to check the runs have settled).
-#
-# Usage:  python paper/transect.py
-#         python paper/transect.py --transect DIR --pilot DIR
+"""Paper figures: a transect in q from run_individual_sim.py --record summary --replicates R files
+(transect/q*.npz, compared with pilot/q*.npz). Per file and replicate it prints q, the mean
+individual lean (mean of |z1 - z2| / (z1 + z2), leaving out individuals with z1 + z2 = 0), the
+population lean |m1 - m2| / (m1 + m2) and the number of individuals at 0 in each good (last record).
+Then, for COMPARE_Q, the transect and pilot leans side by side, averaged over replicates.
+Saves paper/figures/transect.pdf (both leans against q, transect files only, one dot per replicate),
+transect_scatter.pdf (replicate 0's final population for SCATTER_Q) and transect_settling.pdf
+(var_v against generation, replicate 0, one line per q, to check the runs have settled).
+
+Usage:  python paper/transect.py
+        python paper/transect.py --transect DIR --pilot DIR
+"""
 
 import argparse
 import glob
@@ -18,7 +19,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import DOUBLE, GREY, letter, plt
+from style import DOUBLE, GREY, journal, letter, plt
 from coop.analysis import individual
 
 VLINES = (0.6, 0.8)                # dashed vertical lines on the lean figure
@@ -135,7 +136,8 @@ def settling_figure(runs, out):
     plt.close(fig)
 
 
-if __name__ == "__main__":
+def main():
+    journal()
     ap = argparse.ArgumentParser(description="transect in q: leans, scatter and settling figures")
     ap.add_argument("--transect", default="transect", help="folder of the transect q*.npz files")
     ap.add_argument("--pilot", default="pilot", help="folder of the pilot q*.npz files")
@@ -155,3 +157,7 @@ if __name__ == "__main__":
         out = os.path.join(args.out_dir, f"{name}.pdf")
         draw(transect, out)
         print(f"saved {out}")
+
+
+if __name__ == "__main__":
+    main()

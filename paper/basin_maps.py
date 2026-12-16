@@ -1,30 +1,32 @@
-# Deterministic basin-of-attraction maps for the monomorphic adaptive dynamics of the quadratic model
-# with the flat benefit (coop/sim/models.py), run on the engine (coop/sim/engine.simulate) with splits and
-# saddle pushes switched off (lam_min = saddle_tol = 1e9), so every run is one group following its
-# selection gradient from its start until the engine's own stopping rule (or max_steps).
-#
-# Four panels (2 x 2): rows b2' = 1.2, b1' = 1.35 (top) and b2' = 0.3, b1' = 0.9 (bottom), both with
-# x* = (b1' - 1) / (2 (2 b2' - 1)) = 0.125; columns p = 0.7, q = 0.75 (p < q) and p = 0.7, q = 0.65 (q < p).
-# The code's b1, b2 are b1', b2' (payoff b1 Mp - b2 Mp^2 - Mq + Mq^2), checked against the formula below.
-#
-# Starts: an n x n grid, linspace(START_LO, START_HI) in each coordinate (n = 50 for the paper; diagonal
-# starts flagged). End points are clustered (rounded to ROUND) and each cluster labelled x*, zero, full
-# investment, one good, or other. Checks printed: one-good end points against the root of D1(a, 0);
-# D2 at (a, eps) for eps = 1e-4, 1e-3, 1e-2; runs that hit max_steps; one group per run and no pushes.
-# With --compare-x-min the grid is run again with x_min / 1e6 and changed end points are reported.
-#
-# Saves OUT_DIR/basin_maps_<panel>.csv (start x1, x2, end x1, x2, label, stopped, on_diagonal) and
-# OUT_DIR/basin_maps_settings.json (the panels, the starts and the engine settings used). The figure is
-# drawn from these by paper/plot_basin_maps.py.
-#
-# Usage:  python paper/basin_maps.py                       (50 x 50, into paper/figures)
-#         python paper/basin_maps.py --n 10 --out-dir DIR --compare-x-min
+"""Deterministic basin-of-attraction maps for the monomorphic adaptive dynamics of the quadratic model
+with the flat benefit (coop/sim/models.py), run on the engine (coop/sim/engine.simulate) with splits and
+saddle pushes switched off (lam_min = saddle_tol = 1e9), so every run is one group following its
+selection gradient from its start until the engine's own stopping rule (or max_steps).
+
+Four panels (2 x 2): rows b2' = 1.2, b1' = 1.35 (top) and b2' = 0.3, b1' = 0.9 (bottom), both with
+x* = (b1' - 1) / (2 (2 b2' - 1)) = 0.125; columns p = 0.7, q = 0.75 (p < q) and p = 0.7, q = 0.65 (q < p).
+The code's b1, b2 are b1', b2' (payoff b1 Mp - b2 Mp^2 - Mq + Mq^2), checked against the formula below.
+
+Starts: an n x n grid, linspace(START_LO, START_HI) in each coordinate (n = 50 for the paper; diagonal
+starts flagged). End points are clustered (rounded to ROUND) and each cluster labelled x*, zero, full
+investment, one good, or other. Checks printed: one-good end points against the root of D1(a, 0);
+D2 at (a, eps) for eps = 1e-4, 1e-3, 1e-2; runs that hit max_steps; one group per run and no pushes.
+With --compare-x-min the grid is run again with x_min / 1e6 and changed end points are reported.
+
+Saves OUT_DIR/basin_maps_<panel>.csv (start x1, x2, end x1, x2, label, stopped, on_diagonal) and
+OUT_DIR/basin_maps_settings.json (the panels, the starts and the engine settings used). The figure is
+drawn from these by paper/plot_basin_maps.py.
+
+Usage:  python paper/basin_maps.py                       (50 x 50, into paper/figures)
+        python paper/basin_maps.py --n 10 --out-dir DIR --compare-x-min
+"""
 
 import argparse
 import csv
 import json
 import os
 import sys
+from collections import Counter
 from dataclasses import replace
 
 import numpy as np
@@ -87,7 +89,7 @@ def check_mapping():
 
 
 def selection_gradient(prm, z):
-    # d/dy P(y, z) at y = z (the monomorphic selection gradient), from the model's payoff
+    """d/dy P(y, z) at y = z (the monomorphic selection gradient), from the model's payoff."""
     z = jnp.asarray(z, jnp.float32)
     return np.asarray(jax.grad(lambda y: MODEL.payoff(y, z, prm))(z))
 
@@ -106,8 +108,8 @@ def check_x_star():
 # ---------- running the engine ----------
 
 def run_panel(prm, starts, s):
-    # one engine run per start (one group, no splits or pushes); returns end points (n, 2), status (n,),
-    # pushes (n,) and the largest number of groups any run ever had
+    """One engine run per start (one group, no splits or pushes). Returns end points (n, 2), status (n,),
+    pushes (n,) and the largest number of groups any run ever had."""
     sweep = sweeps.Sweep("basin", panels=(("p", [prm["p"]]), ("q", [prm["q"]])),
                          grid=(("b1", sweeps.Axis(prm["b1"], prm["b1"])), ("b2", sweeps.Axis(prm["b2"], prm["b2"]))),
                          panel_rows="p")
@@ -148,7 +150,8 @@ def clusters(ends):
 # ---------- checks ----------
 
 def d1_root(prm):
-    # root of D1(a, 0) = 2^(-1/p) B'(2^(1-1/p) a) - 2^(-1/q) C'(2^(-1/q) a) on (0, 1/2], B' = 0 past the peak
+    """Root of D1(a, 0) = 2^(-1/p) B'(2^(1-1/p) a) - 2^(-1/q) C'(2^(-1/q) a) on (0, 1/2], B' = 0 past the
+    peak, and D1 at both ends."""
     b1, b2, p, q = prm["b1"], prm["b2"], prm["p"], prm["q"]
     B1 = lambda z: b1 - 2 * b2 * z if z < b1 / (2 * b2) else 0.0
     C1 = lambda z: 1 - 2 * z
@@ -160,7 +163,7 @@ def d1_root(prm):
 
 
 def report_one_good(prm, ends, labels, s):
-    # check 1: one-good end points against the root of D1(a, 0); check 2: D2 at (a, eps)
+    """Check 1: one-good end points against the root of D1(a, 0); check 2: D2 at (a, eps)."""
     root, d_lo, d_hi = d1_root(prm)
     if root is None:
         print(f"  check 1: D1(a, 0) has no root in (0, 0.5] (D1 = {d_lo:+.3g} near 0, {d_hi:+.3g} at 0.5)")
@@ -193,8 +196,6 @@ def report_one_good(prm, ends, labels, s):
             print(f"    eps = {eps:g}: D2 = {g[1]:+.6e}  (D1 = {g[0]:+.3e})")
 
 
-# ---------- main ----------
-
 def run_all(starts, s):
     results = {}
     for i, row in enumerate(ROWS):
@@ -208,7 +209,7 @@ def run_all(starts, s):
     return results
 
 
-if __name__ == "__main__":
+def parse_args():
     ap = argparse.ArgumentParser(description="basin-of-attraction maps of the monomorphic gradient dynamics")
     ap.add_argument("--n", type=int, default=N, help=f"starts per axis (default {N})")
     ap.add_argument("--out-dir", default=os.path.join(REPO, "paper", "figures"))
@@ -217,7 +218,60 @@ if __name__ == "__main__":
                          "Near the axes the gradient is infinite for p, q < 1, so large steps can jump")
     ap.add_argument("--compare-x-min", action="store_true",
                     help=f"also run with x_min x {X_MIN_FACTOR:g} and report end points that change")
-    args = ap.parse_args()
+    return ap.parse_args()
+
+
+def report_panel(res, starts, diagonal, s):
+    """Print a panel's end points, checks and runs at max_steps."""
+    prm = res["prm"]
+    print(f"\npanel b1' = {prm['b1']:g}, b2' = {prm['b2']:g}, p = {prm['p']:g}, q = {prm['q']:g}")
+    print(f"  pushes: {int(res['pushes'].sum())} (all runs); most groups any run had: {res['most_groups']}")
+    assert res["pushes"].sum() == 0 and res["most_groups"] <= 1
+    print(f"  stopped: {int((res['status'] == 1).sum())}; hit max_steps: {int((res['status'] == 2).sum())}")
+    print(f"  {'end point (rounded)':>22s} {'count':>6s}  label")
+    for c, (u, n) in enumerate(zip(res["clusters"], res["counts"])):
+        print(f"  ({u[0]:.3f}, {u[1]:.3f})       {n:6d}  {label_of(res['ends'][res['cluster_of'] == c][0], s.x_max)}")
+    diag_labels = Counter(l for l, d in zip(res["labels"], diagonal) if d)
+    print("  diagonal starts: " + ", ".join(f"{l} x{n}" for l, n in diag_labels.items()))
+    report_one_good(prm, res["ends"], res["labels"], s)
+    capped = np.flatnonzero(res["status"] == 2)
+    print(f"  check 3: runs at max_steps: {len(capped)}")
+    for k in capped:
+        print(f"    start ({starts[k, 0]:.4f}, {starts[k, 1]:.4f}) -> ({res['ends'][k, 0]:.6f}, {res['ends'][k, 1]:.6f})")
+
+
+def write_csv(path, res, starts, diagonal):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["start_x1", "start_x2", "end_x1", "end_x2", "label", "stopped", "on_diagonal"])
+        for st, e, l, status, d in zip(starts, res["ends"], res["labels"], res["status"], diagonal):
+            w.writerow([f"{st[0]:.6f}", f"{st[1]:.6f}", f"{e[0]:.8g}", f"{e[1]:.8g}", l, int(status == 1), int(d)])
+    print(f"  saved {path}")
+
+
+def compare_x_min(results, starts, s):
+    """Run the grid again with x_min x X_MIN_FACTOR and report the end points that change."""
+    s2 = replace(s, x_min=s.x_min * X_MIN_FACTOR)
+    print(f"\n================ x_min = {s2.x_min:g} (x {X_MIN_FACTOR:g}) ================")
+    again = run_all(starts, s2)
+    for key, res in results.items():
+        res2 = again[key]
+        prm = res["prm"]
+        moved = np.flatnonzero(np.abs(np.round(res["ends"] / ROUND) - np.round(res2["ends"] / ROUND)).max(axis=1) > 0)
+        relabelled = [k for k in range(len(starts)) if res["labels"][k] != res2["labels"][k]]
+        print(f"panel b1' = {prm['b1']:g}, b2' = {prm['b2']:g}, p = {prm['p']:g}, q = {prm['q']:g}: "
+              f"end points changed (at {ROUND:g}): {len(moved)}, labels changed: {len(relabelled)}; "
+              f"hit max_steps: {int((res2['status'] == 2).sum())}")
+        for k in moved[:10]:
+            print(f"    start ({starts[k, 0]:.4f}, {starts[k, 1]:.4f}): ({res['ends'][k, 0]:.6f}, {res['ends'][k, 1]:.6f})"
+                  f" -> ({res2['ends'][k, 0]:.6f}, {res2['ends'][k, 1]:.6f})")
+        one2 = [e.min() for e, l in zip(res2["ends"], res2["labels"]) if l == "one good"]
+        if one2:
+            print(f"    one-good small coordinates now {min(one2):.3e} ... {max(one2):.3e}")
+
+
+def main():
+    args = parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
 
     check_mapping()
@@ -240,51 +294,11 @@ if __name__ == "__main__":
 
     print("\n================ summary ================")
     for (i, j), res in results.items():
-        prm = res["prm"]
-        print(f"\npanel b1' = {prm['b1']:g}, b2' = {prm['b2']:g}, p = {prm['p']:g}, q = {prm['q']:g}")
-        print(f"  pushes: {int(res['pushes'].sum())} (all runs); most groups any run had: {res['most_groups']}")
-        assert res["pushes"].sum() == 0 and res["most_groups"] <= 1
-        print(f"  stopped: {int((res['status'] == 1).sum())}; hit max_steps: {int((res['status'] == 2).sum())}")
-        print(f"  {'end point (rounded)':>22s} {'count':>6s}  label")
-        for c, (u, n) in enumerate(zip(res["clusters"], res["counts"])):
-            print(f"  ({u[0]:.3f}, {u[1]:.3f})       {n:6d}  {label_of(res['ends'][res['cluster_of'] == c][0], s.x_max)}")
-        diag = [(st, e, l) for st, e, l, d in zip(starts, res["ends"], res["labels"], diagonal) if d]
-        diag_labels = {}
-        for _, _, l in diag:
-            diag_labels[l] = diag_labels.get(l, 0) + 1
-        print("  diagonal starts: " + ", ".join(f"{l} x{n}" for l, n in diag_labels.items()))
-        report_one_good(prm, res["ends"], res["labels"], s)
-        capped = np.flatnonzero(res["status"] == 2)
-        print(f"  check 3: runs at max_steps: {len(capped)}")
-        for k in capped:
-            print(f"    start ({starts[k, 0]:.4f}, {starts[k, 1]:.4f}) -> ({res['ends'][k, 0]:.6f}, {res['ends'][k, 1]:.6f})")
-
-        out = os.path.join(args.out_dir, f"basin_maps_{panel_name(ROWS[i], COLUMNS[j])}.csv")
-        with open(out, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["start_x1", "start_x2", "end_x1", "end_x2", "label", "stopped", "on_diagonal"])
-            for st, e, l, status, d in zip(starts, res["ends"], res["labels"], res["status"], diagonal):
-                w.writerow([f"{st[0]:.6f}", f"{st[1]:.6f}", f"{e[0]:.8g}", f"{e[1]:.8g}", l, int(status == 1), int(d)])
-        print(f"  saved {out}")
+        report_panel(res, starts, diagonal, s)
+        write_csv(os.path.join(args.out_dir, f"basin_maps_{panel_name(ROWS[i], COLUMNS[j])}.csv"), res, starts, diagonal)
 
     if args.compare_x_min:
-        s2 = replace(s, x_min=s.x_min * X_MIN_FACTOR)
-        print(f"\n================ x_min = {s2.x_min:g} (x {X_MIN_FACTOR:g}) ================")
-        again = run_all(starts, s2)
-        for key, res in results.items():
-            res2 = again[key]
-            prm = res["prm"]
-            moved = np.flatnonzero(np.abs(np.round(res["ends"] / ROUND) - np.round(res2["ends"] / ROUND)).max(axis=1) > 0)
-            relabelled = [k for k in range(len(starts)) if res["labels"][k] != res2["labels"][k]]
-            print(f"panel b1' = {prm['b1']:g}, b2' = {prm['b2']:g}, p = {prm['p']:g}, q = {prm['q']:g}: "
-                  f"end points changed (at {ROUND:g}): {len(moved)}, labels changed: {len(relabelled)}; "
-                  f"hit max_steps: {int((res2['status'] == 2).sum())}")
-            for k in moved[:10]:
-                print(f"    start ({starts[k, 0]:.4f}, {starts[k, 1]:.4f}): ({res['ends'][k, 0]:.6f}, {res['ends'][k, 1]:.6f})"
-                      f" -> ({res2['ends'][k, 0]:.6f}, {res2['ends'][k, 1]:.6f})")
-            one2 = [e.min() for e, l in zip(res2["ends"], res2["labels"]) if l == "one good"]
-            if one2:
-                print(f"    one-good small coordinates now {min(one2):.3e} ... {max(one2):.3e}")
+        compare_x_min(results, starts, s)
 
     settings = dict(
         model="quadratic", flat_benefit=True, x_star=X_STAR, rows=ROWS, columns=COLUMNS,
@@ -300,3 +314,7 @@ if __name__ == "__main__":
         json.dump(settings, f, indent=1)
     print(f"\nsaved {out}")
     print(f"next: python paper/plot_basin_maps.py --dir {args.out_dir}")
+
+
+if __name__ == "__main__":
+    main()

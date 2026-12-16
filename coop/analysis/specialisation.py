@@ -1,8 +1,13 @@
-# How specialised individuals and the population are at the end of each run of a results file.
-# With group shares f_i, d_i = x1_i - x2_i and t_i = x1_i + x2_i (counted groups only):
-#   individual = sum f_i |d_i| / sum f_i t_i    0: everyone invests equally in both goods, 1: in one only
-#   population = |sum f_i d_i| / sum f_i t_i    0: the goods are balanced overall (so is division of labour)
-# Both are NaN where nobody invests: there the split between goods is noise, not "balanced".
+"""How the runs of a results file end up.
+
+Specialisation: with group shares f_i, d_i = x1_i - x2_i and t_i = x1_i + x2_i (counted groups only),
+  individual = sum f_i |d_i| / sum f_i t_i    0: everyone invests equally in both goods, 1: in one only
+  population = |sum f_i d_i| / sum f_i t_i    0: the goods are balanced overall (so is division of labour)
+Both are NaN where nobody invests: there the split between goods is noise, not "balanced".
+
+Outcomes: what the groups split into (outcome, for runs started at x*) and the (p, q) map's categories
+(pq_outcome, for runs from any start).
+"""
 
 import numpy as np
 
@@ -11,7 +16,7 @@ NOBODY_INVESTS = 0.01                # share-weighted total below 1% of 2 * inve
 
 
 def x_star(r):
-    # the one-good singular point at every (panel a, panel b, grid row, grid column); NaN where none
+    """The balanced singular point at every (panel a, panel b, grid row, grid column); NaN where none."""
     P = r["params"]
     with np.errstate(divide="ignore", invalid="ignore"):
         if r["model"] == "exp":
@@ -22,8 +27,8 @@ def x_star(r):
 
 
 def investment_scale(r):
-    # what "nobody invests" is measured against:
-    #   quadratic: x_max;  exp, b and beta fixed per panel: that panel's x*;  exp otherwise: the largest x*
+    """What "nobody invests" is measured against. Quadratic: x_max; exp with b and beta fixed per panel:
+    that panel's x*; exp otherwise: the largest x*."""
     if r["model"] != "exp":
         return r["x_max"]
     if {"b", "beta"} <= set(r["panel_names"]):
@@ -32,8 +37,8 @@ def investment_scale(r):
 
 
 def counted_groups(xs, fs, r):
-    # traits rounded to 3 decimals, shares to 2; a group counts if its share is above LABEL_SHARE_MIN and
-    # no earlier counted group is within merge_gap of it
+    """Traits rounded to 3 decimals, shares to 2, and which groups count: share above LABEL_SHARE_MIN and
+    no earlier counted group within merge_gap."""
     xs, fs = np.round(xs, 3), np.round(fs, 2)
     counted = fs > LABEL_SHARE_MIN
     K = xs.shape[-2]
@@ -44,7 +49,7 @@ def counted_groups(xs, fs, r):
 
 
 def lopsidedness(xs, fs, r):
-    # (individual, population), NaN where nobody invests (also catches runs sitting near x_min)
+    """(individual, population), NaN where nobody invests (also catches runs sitting near x_min)."""
     xs, fs, counted = counted_groups(xs, fs, r)
     f = np.where(counted, fs, 0.0)
     d, t = xs[..., 0] - xs[..., 1], xs[..., 0] + xs[..., 1]
@@ -78,7 +83,7 @@ OUTCOMES = ["generalists", "division of labour", "two levels of total", "both sp
 
 
 def outcome(xs, fs, r):
-    # index into OUTCOMES for every run
+    """Index into OUTCOMES for every run."""
     xs, fs, counted = counted_groups(xs, fs, r)
     d, t = xs[..., 0] - xs[..., 1], xs[..., 0] + xs[..., 1]
     n = counted.sum(axis=-1)
@@ -104,7 +109,7 @@ PQ_OUTCOMES = ["generalists", "division of labour", "division of labour + genera
 
 
 def pq_outcome(r):
-    # index into PQ_OUTCOMES for every run (start, panel a, panel b, grid row, grid column)
+    """Index into PQ_OUTCOMES for every run (start, panel a, panel b, grid row, grid column)."""
     if "first_branch" not in r:
         raise SystemExit("this results file has no first_branch (made before it was recorded): "
                          "delete it and run the sweep again")

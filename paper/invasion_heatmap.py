@@ -1,28 +1,29 @@
-# Test: can a single-specialist population be invaded by nearby mutants when p < 1? For each (p, q) with
-# q < p, the engine (one group, splitting switched off) is run from a start leaning to good 1 until it
-# converges to a specialist resident z = (z1, z2). The invasion fitness of every mutant y = (y1, y2),
-# s(y) = P(y, z) - P(z, z), is then drawn as a heatmap over [0, x_max]^2 (top row) and zoomed in around the
-# resident (bottom row), with s = 0 as a black contour, the resident as a white dot and the opposite
-# specialist (z2, z1) as a white cross.
-#
-# Prints, per point, the resident and, for the region where s > 0: whether it touches the resident (a cell
-# within --touch of it), whether the part that touches it reaches the opposite specialist, and how many
-# separate islands there are, and the gap: the distance from the resident to the nearest invading mutant.
-# Expected (the hypothesis): for p < 1 the region touches the resident and extends towards (x_min, z1); for
-# p > 1 there is no region at all.
-#
-# --path K: instead, the same map at K resident states along the engine's path from --start to the
-# specialist (one row per (p, q), one column per state, the path drawn in grey), to see where on the way a
-# route to the opposite specialist exists. Per state it prints the gradient, the largest curvature lam of the
-# mutant payoff and its direction (lam > 0: disruptive selection, so a population there can split, along
-# that direction), and whether the invading region next to the resident reaches the opposite specialist.
-#
-# Quadratic model with the flat benefit, as in run_individual_sim.py. Needs jax and scipy.
-# Saves paper/figures/invasion_heatmap.pdf.
-#
-# Usage:  python paper/invasion_heatmap.py
-#         python paper/invasion_heatmap.py --points 0.5,0.4 0.9,0.8 1.25,1.1 --b1 2 --b2 1.5
-#         python paper/invasion_heatmap.py --b1 1.522 --points 0.7,0.65 0.9,0.85 --start 0.11 0.05 --path 6
+"""Test: can a single-specialist population be invaded by nearby mutants when p < 1? For each (p, q) with
+q < p, the engine (one group, splitting switched off) is run from a start leaning to good 1 until it
+converges to a specialist resident z = (z1, z2). The invasion fitness of every mutant y = (y1, y2),
+s(y) = P(y, z) - P(z, z), is then drawn as a heatmap over [0, x_max]^2 (top row) and zoomed in around the
+resident (bottom row), with s = 0 as a black contour, the resident as a white dot and the opposite
+specialist (z2, z1) as a white cross.
+
+Prints, per point, the resident and, for the region where s > 0: whether it touches the resident (a cell
+within --touch of it), whether the part that touches it reaches the opposite specialist, and how many
+separate islands there are, and the gap: the distance from the resident to the nearest invading mutant.
+Expected (the hypothesis): for p < 1 the region touches the resident and extends towards (x_min, z1); for
+p > 1 there is no region at all.
+
+--path K: instead, the same map at K resident states along the engine's path from --start to the
+specialist (one row per (p, q), one column per state, the path drawn in grey), to see where on the way a
+route to the opposite specialist exists. Per state it prints the gradient, the largest curvature lam of the
+mutant payoff and its direction (lam > 0: disruptive selection, so a population there can split, along
+that direction), and whether the invading region next to the resident reaches the opposite specialist.
+
+Quadratic model with the flat benefit, as in run_individual_sim.py. Needs jax and scipy.
+Saves paper/figures/invasion_heatmap.pdf.
+
+Usage:  python paper/invasion_heatmap.py
+        python paper/invasion_heatmap.py --points 0.5,0.4 0.9,0.8 1.25,1.1 --b1 2 --b2 1.5
+        python paper/invasion_heatmap.py --b1 1.522 --points 0.7,0.65 0.9,0.85 --start 0.11 0.05 --path 6
+"""
 
 import argparse
 import os
@@ -36,7 +37,7 @@ from matplotlib.colors import TwoSlopeNorm
 from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import DOUBLE, letter, plt
+from style import DOUBLE, journal, letter, plt
 from coop.sim import engine, models, sweeps
 
 POINTS = ["0.5,0.4", "0.8,0.7", "0.9,0.85", "1.1,1.0", "1.25,1.1", "1.5,1.0"]    # (p, q), q < p
@@ -50,8 +51,8 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures", "invas
 
 
 def residents(model, points, b1, b2, s, path=False):
-    # converged single-group state of the engine at every (p, q): (z (n, 2), status (n,)); with path, also
-    # every point's recorded states from the start on, (n, records, 2)
+    """Converged single-group state of the engine at every (p, q): (z (n, 2), status (n,)); with path,
+    also every point's recorded states from the start on, (n, records, 2)."""
     ps, qs = sorted({p for p, _ in points}), sorted({q for _, q in points})
     sweep = sweeps.Sweep("invasion", panels=(("p", ps), ("q", qs)),
                          grid=(("b1", sweeps.Axis(b1, b1)), ("b2", sweeps.Axis(b2, b2))), panel_rows="p")
@@ -74,13 +75,13 @@ def residents(model, points, b1, b2, s, path=False):
 
 
 def along(path, k):
-    # k states evenly spaced by distance along path (records, 2), the first and last included
+    """k states evenly spaced by distance along path (records, 2), the first and last included."""
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
     return path[[int(np.abs(dist - d).argmin()) for d in np.linspace(0, dist[-1], k)]]
 
 
 def local_selection(model, prm, z):
-    # (gradient of the mutant payoff at the resident, largest curvature lam, its direction)
+    """(gradient of the mutant payoff at the resident, largest curvature lam, its direction)."""
     P = lambda y: model.payoff(y, jnp.asarray(z), prm)
     g = np.asarray(jax.grad(P)(jnp.asarray(z)))
     lam, vec = np.linalg.eigh(np.asarray(jax.hessian(P)(jnp.asarray(z))))
@@ -88,7 +89,7 @@ def local_selection(model, prm, z):
 
 
 def fitness_map(model, prm, z, y1, y2):
-    # s(y) = P(y, z) - P(z, z) on the grid y1 (columns) x y2 (rows)
+    """s(y) = P(y, z) - P(z, z) on the grid y1 (columns) x y2 (rows)."""
     Y = jnp.stack(jnp.meshgrid(y1, y2), axis=-1)
     z = jnp.asarray(z)
     P = lambda y: model.payoff(y, z, prm)
@@ -96,8 +97,8 @@ def fitness_map(model, prm, z, y1, y2):
 
 
 def describe_region(S, y1, y2, z, touch):
-    # (touches the resident, its component reaches the opposite specialist, islands, largest s,
-    #  distance from the resident to the nearest mutant with s > 0)
+    """(touches the resident, its component reaches the opposite specialist, islands, largest s, distance
+    from the resident to the nearest mutant with s > 0)."""
     pos = S > EPS * np.abs(S).max()          # ignore float32 rounding around s = 0
     labels, n = ndimage.label(pos)
     Y1, Y2 = np.meshgrid(y1, y2)
@@ -124,7 +125,7 @@ def panel(ax, S, extent, z, title=None):
     return im
 
 
-if __name__ == "__main__":
+def parse_args():
     ap = argparse.ArgumentParser(description="invasion fitness around a converged specialist")
     ap.add_argument("--points", nargs="+", default=POINTS, help="(p, q) pairs as p,q")
     ap.add_argument("--b1", type=float, default=2.0)
@@ -136,58 +137,58 @@ if __name__ == "__main__":
     ap.add_argument("--touch", type=float, default=TOUCH)
     ap.add_argument("--path", type=int, metavar="K", help="maps at K states along the path to the specialist")
     ap.add_argument("--out", default=OUT)
-    args = ap.parse_args()
+    return ap.parse_args()
 
-    points = [tuple(float(v) for v in pt.split(",")) for pt in args.points]
-    for p, q in points:
-        if not q < p:
-            print(f"warning: p = {p:g}, q = {q:g} does not have q < p")
-    model = models.quadratic(flat_benefit=True)
-    s = engine.Settings(**{**model.settings, "x_min": args.x_min, "start": (tuple(args.start),),
-                           "lam_min": 1e9, "max_steps": 400_000})        # lam_min huge: never split
+
+def save(fig, out):
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    fig.savefig(out, bbox_inches="tight")
+    print(f"saved {out}")
+
+
+def path_figure(args, model, s, points, y_full):
+    """Maps at args.path states along each point's path to the specialist, one row per point."""
     x_max = s.x_max
-    y_full = np.linspace(args.x_min, x_max, args.grid)
+    s = engine.Settings(**{**asdict(s), "chunk": PATH_CHUNK})
+    z, status, paths = residents(model, points, args.b1, args.b2, s, path=True)
+    K = args.path
+    fig, axes = plt.subplots(len(points), K, figsize=(DOUBLE, DOUBLE * len(points) / K + 0.4), squeeze=False)
+    print(f"b1' = {args.b1:g}, b2' = {args.b2:g}, start ({args.start[0]:g}, {args.start[1]:g}); lam > 0: "
+          f"disruptive selection along (dir); 'reaches opp.': the invading region next to the resident "
+          f"connects to the opposite specialist")
+    for row, ((p, q), path) in enumerate(zip(points, paths)):
+        prm = dict(b1=args.b1, b2=args.b2, p=p, q=q)
+        print(f"\np = {p:g}, q = {q:g} ({'converged' if status[row] == 1 else 'NOT converged'}, "
+              f"{len(path)} records)")
+        print(f"  {'state':>5} {'resident':>18} {'|grad|':>8} {'lam':>9} {'dir':>16} {'reaches opp.':>12}")
+        for col, zk in enumerate(along(path, K)):
+            S = fitness_map(model, prm, zk, y_full, y_full)
+            _, reaches, _, _, _ = describe_region(S, y_full, y_full, zk, args.touch)
+            g, lam, v = local_selection(model, prm, zk)
+            print(f"  {col:5d}   ({zk[0]:.4f}, {zk[1]:.4f}) {np.linalg.norm(g):8.3g} {lam:9.3g} "
+                  f"  ({v[0]:+.2f}, {v[1]:+.2f}) {'yes' if reaches else 'no':>12}")
+            ax = axes[row, col]
+            panel(ax, S, [args.x_min, x_max, args.x_min, x_max], zk,
+                  f"$p$ = {p:g}, $q$ = {q:g}" if col == 0 else None)
+            ax.plot(*path.T, color="0.45", lw=0.6, zorder=3)
+            ax.text(0.97, 0.97, f"{col}\n$\\lambda$ = {lam:.2g}", transform=ax.transAxes, ha="right", va="top",
+                    fontsize=6)
+            ax.set(xticks=[0, 0.25, 0.5], yticks=[0, 0.25, 0.5])
+            if row < len(points) - 1:
+                ax.set_xticklabels([])
+            if col:
+                ax.set_yticklabels([])
+    for ax in axes[-1]:
+        ax.set_xlabel("$y_1$")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("$y_2$")
+    save(fig, args.out)
 
-    if args.path:
-        s = engine.Settings(**{**asdict(s), "chunk": PATH_CHUNK})
-        z, status, paths = residents(model, points, args.b1, args.b2, s, path=True)
-        K = args.path
-        fig, axes = plt.subplots(len(points), K, figsize=(DOUBLE, DOUBLE * len(points) / K + 0.4), squeeze=False)
-        print(f"b1' = {args.b1:g}, b2' = {args.b2:g}, start ({args.start[0]:g}, {args.start[1]:g}); lam > 0: "
-              f"disruptive selection along (dir); 'reaches opp.': the invading region next to the resident "
-              f"connects to the opposite specialist")
-        for row, ((p, q), path) in enumerate(zip(points, paths)):
-            prm = dict(b1=args.b1, b2=args.b2, p=p, q=q)
-            print(f"\np = {p:g}, q = {q:g} ({'converged' if status[row] == 1 else 'NOT converged'}, "
-                  f"{len(path)} records)")
-            print(f"  {'state':>5} {'resident':>18} {'|grad|':>8} {'lam':>9} {'dir':>16} {'reaches opp.':>12}")
-            for col, zk in enumerate(along(path, K)):
-                S = fitness_map(model, prm, zk, y_full, y_full)
-                _, reaches, _, _, _ = describe_region(S, y_full, y_full, zk, args.touch)
-                g, lam, v = local_selection(model, prm, zk)
-                print(f"  {col:5d}   ({zk[0]:.4f}, {zk[1]:.4f}) {np.linalg.norm(g):8.3g} {lam:9.3g} "
-                      f"  ({v[0]:+.2f}, {v[1]:+.2f}) {'yes' if reaches else 'no':>12}")
-                ax = axes[row, col]
-                panel(ax, S, [args.x_min, x_max, args.x_min, x_max], zk,
-                      f"$p$ = {p:g}, $q$ = {q:g}" if col == 0 else None)
-                ax.plot(*path.T, color="0.45", lw=0.6, zorder=3)
-                ax.text(0.97, 0.97, f"{col}\n$\\lambda$ = {lam:.2g}", transform=ax.transAxes, ha="right", va="top",
-                        fontsize=6)
-                ax.set(xticks=[0, 0.25, 0.5], yticks=[0, 0.25, 0.5])
-                if row < len(points) - 1:
-                    ax.set_xticklabels([])
-                if col:
-                    ax.set_yticklabels([])
-        for ax in axes[-1]:
-            ax.set_xlabel("$y_1$")
-        for ax in axes[:, 0]:
-            ax.set_ylabel("$y_2$")
-        fig.tight_layout()
-        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        fig.savefig(args.out, bbox_inches="tight")
-        print(f"saved {args.out}")
-        sys.exit()
 
+def heatmap_figure(args, model, s, points, y_full):
+    """The full map (top row) and a zoom around the resident (bottom row) for every point."""
+    x_max = s.x_max
     z, status = residents(model, points, args.b1, args.b2, s)
 
     n = len(points)
@@ -216,7 +217,22 @@ if __name__ == "__main__":
         row[0].set_ylabel("$y_2$")
     letter(axes[0, 0], "a")
     letter(axes[1, 0], "b")
-    fig.tight_layout()
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    fig.savefig(args.out, bbox_inches="tight")
-    print(f"saved {args.out}")
+    save(fig, args.out)
+
+
+def main():
+    journal()
+    args = parse_args()
+    points = [tuple(float(v) for v in pt.split(",")) for pt in args.points]
+    for p, q in points:
+        if not q < p:
+            print(f"warning: p = {p:g}, q = {q:g} does not have q < p")
+    model = models.quadratic(flat_benefit=True)
+    s = engine.Settings(**{**model.settings, "x_min": args.x_min, "start": (tuple(args.start),),
+                           "lam_min": 1e9, "max_steps": 400_000})        # lam_min huge: never split
+    y_full = np.linspace(args.x_min, s.x_max, args.grid)
+    (path_figure if args.path else heatmap_figure)(args, model, s, points, y_full)
+
+
+if __name__ == "__main__":
+    main()

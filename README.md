@@ -74,14 +74,16 @@ python analyse_individual.py sim.npz                                            
 |---|---|
 | `run_simulation.py` | runs the adaptive dynamics for a model over a sweep and saves the final state of every run |
 | `run_individual_sim.py` | the individual-based simulation |
+| `run_oss.py` | the oligomorphic stochastic simulation (`coop/sim/oss.py`): a few strains at their equilibrium, invaded one mutant at a time |
 | `analyse_individual.py` | figures from individual-based files (population over generations, video, pilot summaries) |
 | `coop/sim/models.py` | payoff models (quadratic, exponential) and their options |
 | `coop/sim/sweeps.py` | parameter sweeps: which parameters are panels and which form the grid |
 | `coop/sim/engine.py` | the adaptive dynamics, for any model and sweep |
+| `coop/sim/oss.py` | the oligomorphic stochastic simulation, many runs at once |
 | `coop/analysis/results.py` | saving and loading results files |
 | `coop/analysis/specialisation.py` | how specialised runs end up, and what their groups split into |
 | `coop/analysis/individual.py` | loading individual-based files, and their population plot and video |
-| `paper/` | the paper's figures, in one house style (`style.py`) |
+| `paper/` | the paper's figures and the runs behind them; shared settings in `style.py` |
 | `archive/` | code no longer in use: the full earlier analysis, the trajectory figures, one-good scripts |
 
 ### How the two-good simulation works

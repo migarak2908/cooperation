@@ -1,19 +1,20 @@
-# Classifies the final population of every replicate in the outcome_p{p}_s{s0}.npz files of
-# run_outcome_grid.py, from two measures (no clustering):
-#   f_plus: the fraction of individuals with x1 > x2
-#   s_bar:  the mean over individuals of |x1 - x2|/(x1 + x2)  (an individual with x1 + x2 = 0 counts as 0)
-# and, in this order:
-#   generalists         s_bar < GENERALIST_S_BAR
-#   one good            f_plus < ONE_GOOD_F or f_plus > 1 - ONE_GOOD_F
-#   division of labour  DOL_F_LOW <= f_plus <= DOL_F_HIGH
-#   other               anything else
-# Saves DIR/outcome_classification.csv (p, s0, replicate, f_plus, s_bar, outcome), prints every run
-# classified as other, and the count of each outcome per (p, s0).
-# With --check, instead reports per run the change in f_plus and s_bar over the last CHECK_FRACTION of the
-# run (from the snapshot nearest that point to the final population).
-#
-# Usage:  python paper/classify_outcomes.py DIR
-#         python paper/classify_outcomes.py DIR --check
+"""Classifies the final population of every replicate in the outcome_p{p}_s{s0}.npz files of
+run_outcome_grid.py, from two measures (no clustering):
+  f_plus: the fraction of individuals with x1 > x2
+  s_bar:  the mean over individuals of |x1 - x2|/(x1 + x2)  (an individual with x1 + x2 = 0 counts as 0)
+and, in this order:
+  generalists         s_bar < GENERALIST_S_BAR
+  one good            f_plus < ONE_GOOD_F or f_plus > 1 - ONE_GOOD_F
+  division of labour  DOL_F_LOW <= f_plus <= DOL_F_HIGH
+  other               anything else
+Saves DIR/outcome_classification.csv (p, s0, replicate, f_plus, s_bar, outcome), prints every run
+classified as other, and the count of each outcome per (p, s0).
+With --check, instead reports per run the change in f_plus and s_bar over the last CHECK_FRACTION of the
+run (from the snapshot nearest that point to the final population).
+
+Usage:  python paper/classify_outcomes.py DIR
+        python paper/classify_outcomes.py DIR --check
+"""
 
 import argparse
 import csv
@@ -34,7 +35,7 @@ PATTERN = re.compile(r"outcome_p([0-9.]+)_s([0-9.]+)\.npz$")
 
 
 def measures(pop):
-    # pop (..., individuals, 2) -> f_plus, s_bar (...), and the number of individuals with x1 + x2 = 0
+    """pop (..., individuals, 2) -> f_plus, s_bar (...), and the number of individuals with x1 + x2 = 0."""
     x1, x2 = pop[..., 0].astype(float), pop[..., 1].astype(float)
     total = x1 + x2
     zero = total <= 0
@@ -54,7 +55,7 @@ def classify(f_plus, s_bar):
 
 
 def files(folder):
-    # [(p, s0, path)] sorted by s0 then p
+    """[(p, s0, path)] of the run files, sorted by s0 then p."""
     found = []
     for path in glob.glob(os.path.join(folder, "outcome_p*_s*.npz")):
         m = PATTERN.search(os.path.basename(path))
@@ -133,10 +134,17 @@ def run_check(folder):
                   f"{s0_bar[r]:6.3f} -> {s1_bar[r]:6.3f} {s1_bar[r] - s0_bar[r]:+9.4f}")
 
 
-if __name__ == "__main__":
+def main():
     ap = argparse.ArgumentParser(description="classify the outcome-grid runs")
     ap.add_argument("folder", help="folder with the outcome_p*_s*.npz files")
     ap.add_argument("--check", action="store_true",
                     help=f"report the change in f_plus and s_bar over the last {CHECK_FRACTION:.0%} of each run instead")
     args = ap.parse_args()
-    run_check(args.folder) if args.check else run_classification(args.folder)
+    if args.check:
+        run_check(args.folder)
+    else:
+        run_classification(args.folder)
+
+
+if __name__ == "__main__":
+    main()

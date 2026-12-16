@@ -1,28 +1,30 @@
-# Runs a simulation: a payoff model (coop/sim/models.py) over a parameter sweep (coop/sim/sweeps.py) with
-# the engine (coop/sim/engine.py), and saves the final state of every run to results_<tag>.npz (read
-# with coop/analysis/results.py). If that file already exists it is loaded instead. See USAGE.md.
-#
-# Settings come from, in increasing priority: the engine defaults (Settings in coop/sim/engine.py), the
-# model's, the sweep's, and the command line.
-#
-# Usage:  python run_simulation.py --model quadratic --n 10               (quick test)
-#         python run_simulation.py --model quadratic --flat-benefit
-#         python run_simulation.py --model exp                            (sweep b_beta, the model's default)
-#         python run_simulation.py --model exp --sweep p_q --n 20
-#         python run_simulation.py --model exp --sweep p_q --values beta=0.3,0.5    (other panel values)
-#         python run_simulation.py --model quadratic --sweep p_q_quadratic --n 20
-#         python run_simulation.py --model quadratic --sweep p_q_near_one --start 0.11,0.05   (one start)
-#         python run_simulation.py --model quadratic --flat-benefit --sweep reached --n 41 --share-speed --start-x-star 0.005
-#                                                                         (every run from its own x*)
-#         in Colab: %run run_simulation.py --model quadratic --n 10
+"""Run a payoff model (coop/sim/models.py) over a parameter sweep (coop/sim/sweeps.py) with the engine
+(coop/sim/engine.py), and save the final state of every run to results_<tag>.npz (read it with
+coop/analysis/results.py). If that file already exists it is loaded instead. See USAGE.md.
+
+Settings come from, in increasing priority: the engine defaults (Settings in coop/sim/engine.py), the
+model's, the sweep's, and the command line.
+
+Usage:  python run_simulation.py --model quadratic --n 10               (quick test)
+        python run_simulation.py --model quadratic --flat-benefit
+        python run_simulation.py --model exp                            (sweep b_beta, the model's default)
+        python run_simulation.py --model exp --sweep p_q --n 20
+        python run_simulation.py --model exp --sweep p_q --values beta=0.3,0.5    (other panel values)
+        python run_simulation.py --model quadratic --sweep p_q_quadratic --n 20
+        python run_simulation.py --model quadratic --sweep p_q_near_one --start 0.11,0.05   (one start)
+        python run_simulation.py --model quadratic --flat-benefit --sweep reached --n 41 --share-speed --start-x-star 0.005
+                                                                        (every run from its own x*)
+        in Colab: %run run_simulation.py --model quadratic --n 10
+"""
 
 import argparse
 import json
 import os
 import time
 from dataclasses import asdict, replace
-import numpy as np
+
 import jax
+import numpy as np
 
 from coop.sim import engine, models, sweeps
 from coop.analysis import results
@@ -31,13 +33,13 @@ GRID_N = 100                         # grid size per axis
 
 
 def settings_for(model, sweep, **changes):
-    # engine defaults, then the model's settings, the sweep's, and finally changes
+    """Engine defaults, then the model's settings, the sweep's, and finally changes."""
     return replace(engine.Settings(**{**model.settings, **sweep.settings}), **changes)
 
 
 def make_tag(model, sweep, s, n, base, x_star_offset=None):
-    # model (with its options), sweep (with any panel values changed from the command line), grid size,
-    # x_max, and every setting changed from the command line
+    """Model (with its options), sweep (with any panel values changed from the command line), grid size,
+    x_max, and every setting changed from the command line."""
     def short(k, v):
         if k == "start" and x_star_offset is not None:  # e.g. start-xstar+0.005
             return f"start-xstar+{x_star_offset:g}"
@@ -49,8 +51,8 @@ def make_tag(model, sweep, s, n, base, x_star_offset=None):
 
 
 def start_at_x_star(model, s, offset):
-    # record hook for engine.simulate: before the first chunk every run moves to (x* + offset, x* + offset)
-    # with its own x* = (b1' - 1) / (4 b2' - 2) (quadratic), kept inside [x_min, x_max]
+    """Record hook for engine.simulate: before the first chunk every run moves to (x* + offset, x* + offset)
+    with its own x* = (b1' - 1) / (4 b2' - 2) (quadratic), kept inside [x_min, x_max]."""
     started = []
 
     def record(runs):
@@ -62,6 +64,7 @@ def start_at_x_star(model, s, offset):
 
 
 def load_or_simulate(model, sweep, s, n, tag, x_star_offset=None):
+    """The results file's arrays if it exists (with the same settings), else simulate and save them."""
     name = results.filename(tag)
     starts = s.starts if x_star_offset is None else [[f"x*+{x_star_offset:g}"] * 2]
     meta = dict(tag=tag, model=model.name, model_options=model.options, labels=model.labels,
@@ -111,7 +114,7 @@ def print_summary(arrays, sweep, s):
                       f"{int(pushed.sum())} pushed off a saddle")
 
 
-if __name__ == "__main__":
+def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", choices=list(models.MODELS), default="quadratic")
     parser.add_argument("--sweep", choices=list(sweeps.SWEEPS), help="default: the model's own")
@@ -119,8 +122,8 @@ if __name__ == "__main__":
     parser.add_argument("--values", action="append", default=[], metavar="NAME=V1,V2,...",
                         help="panel values to use instead of the sweep's, e.g. --values b2=0.6,0.8 (repeatable)")
     model_options = parser.add_argument_group("model options")
-    for name, help in models.OPTIONS.items():
-        model_options.add_argument("--" + name.replace("_", "-"), action="store_true", help=help)
+    for name, text in models.OPTIONS.items():
+        model_options.add_argument("--" + name.replace("_", "-"), action="store_true", help=text)
     engine_options = parser.add_argument_group("settings (default: the model's / sweep's)")
     for name in ["x_max", "x_min", "max_dt", "max_steps", "tol"]:
         engine_options.add_argument("--" + name.replace("_", "-"), type=int if name == "max_steps" else float)
@@ -132,7 +135,11 @@ if __name__ == "__main__":
     engine_options.add_argument("--start-x-star", type=float, metavar="D",
                                 help="quadratic: start every grid point at its own (x* + D, x* + D), "
                                      "x* = (b1' - 1) / (4 b2' - 2)")
-    args = vars(parser.parse_args())
+    return vars(parser.parse_args())
+
+
+def main():
+    args = parse_args()
     if args["start"]:
         args["start"] = tuple(tuple(float(v) for v in item.split(",")) for item in args["start"])
     x_star_offset = args.pop("start_x_star")
@@ -162,3 +169,7 @@ if __name__ == "__main__":
     # 3. simulate (or load), and summarise
     arrays = load_or_simulate(model, sweep, s, args["n"], tag, x_star_offset)
     print_summary(arrays, sweep, s)
+
+
+if __name__ == "__main__":
+    main()

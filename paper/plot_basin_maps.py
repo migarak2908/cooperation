@@ -1,13 +1,14 @@
-# Paper figure of the basin-of-attraction maps, drawn from what paper/basin_maps.py saves:
-# basin_maps_settings.json and one basin_maps_<panel>.csv per panel. Computes nothing new.
-#   2 x 2 panels (rows b1', b2'; columns p, q), each start a cell coloured by its end-point label, the
-#   diagonal as a thin dashed line; no markers.
-# Also writes basin_maps_caption.txt (facts only, with every distinct end point per panel) and prints a
-# colour-vision check of the palette
-# (greyscale lightness and Machado et al. 2009 protan/deutan/tritan simulations, CIELAB distances).
-#
-# Usage:  python paper/plot_basin_maps.py                      (reads and writes paper/figures)
-#         python paper/plot_basin_maps.py --dir DIR [--out-dir OUT]
+"""Paper figure of the basin-of-attraction maps, drawn from what paper/basin_maps.py saves:
+basin_maps_settings.json and one basin_maps_<panel>.csv per panel. Computes nothing new.
+  2 x 2 panels (rows b1', b2'; columns p, q), each start a cell coloured by its end-point label, the
+  diagonal as a thin dashed line; no markers.
+Also writes basin_maps_caption.txt (facts only, with every distinct end point per panel) and prints a
+colour-vision check of the palette
+(greyscale lightness and Machado et al. 2009 protan/deutan/tritan simulations, CIELAB distances).
+
+Usage:  python paper/plot_basin_maps.py                      (reads and writes paper/figures)
+        python paper/plot_basin_maps.py --dir DIR [--out-dir OUT]
+"""
 
 import argparse
 import csv
@@ -15,18 +16,14 @@ import json
 import os
 
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib import font_manager
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
+from style import MM, edges, plt, use_font
+
 # ---------- settings ----------
-MM = 1 / 25.4
 WIDTH_MM = 180
 MARGIN_MM = dict(left=39, right=3, top=7, row_gap=7, col_gap=5, bottom=11, legend=11)    # left: one-line row labels
-FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]   # first one installed is used, for mathtext too
 FONT_SIZE = 8
 TICK_SIZE = 7
 FRAME_WIDTH = 0.6
@@ -89,7 +86,8 @@ def colour_check(labels):
 # ---------- data ----------
 
 def read_panel(path):
-    rows = list(csv.DictReader(open(path)))
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
     f = lambda k: np.array([float(r[k]) for r in rows])
     return dict(start=np.c_[f("start_x1"), f("start_x2")], end=np.c_[f("end_x1"), f("end_x2")],
                 label=np.array([r["label"] for r in rows]), stopped=f("stopped").astype(bool),
@@ -97,8 +95,8 @@ def read_panel(path):
 
 
 def end_points(ends, labels, diagonal):
-    # distinct end points: ends merged within MERGE (greedy); [(mean position, label, count, count from
-    # diagonal starts)] in order of first appearance
+    """Distinct end points: ends merged within MERGE (greedy); [(mean position, label, count, count from
+    diagonal starts)] in order of first appearance."""
     groups = []
     for e, l, d in zip(ends, labels, diagonal):
         for g in groups:
@@ -111,24 +109,6 @@ def end_points(ends, labels, diagonal):
 
 
 # ---------- figure ----------
-
-def use_font():
-    installed = {f.name for f in font_manager.fontManager.ttflist}
-    font = next(f for f in FONTS if f in installed)
-    plt.rcParams.update({
-        "font.family": "sans-serif", "font.sans-serif": [font], "mathtext.fontset": "custom",
-        "mathtext.rm": font, "mathtext.it": f"{font}:italic", "mathtext.bf": f"{font}:bold",
-        "font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "axes.titlesize": FONT_SIZE,
-        "xtick.labelsize": TICK_SIZE, "ytick.labelsize": TICK_SIZE, "legend.fontsize": FONT_SIZE,
-        "axes.linewidth": FRAME_WIDTH, "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH,
-        "xtick.direction": "out", "ytick.direction": "out",
-        "pdf.fonttype": 42, "ps.fonttype": 42})
-
-
-def edges(v):
-    mid = (v[1:] + v[:-1]) / 2
-    return np.concatenate([[v[0] - (mid[0] - v[0])], mid, [v[-1] + (v[-1] - mid[-1])]])
-
 
 def draw_panel(ax, d, x_star, x_max, used_labels):
     axis = np.unique(d["start"][:, 0])
@@ -154,7 +134,10 @@ def draw_panel(ax, d, x_star, x_max, used_labels):
 
 
 def figure(settings, data, out):
-    use_font()
+    use_font(**{"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "axes.titlesize": FONT_SIZE,
+                "xtick.labelsize": TICK_SIZE, "ytick.labelsize": TICK_SIZE, "legend.fontsize": FONT_SIZE,
+                "axes.linewidth": FRAME_WIDTH, "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH,
+                "xtick.direction": "out", "ytick.direction": "out"})
     rows, cols = settings["rows"], settings["columns"]
     x_star, x_max = settings["x_star"], settings["engine"]["x_max"]
     m = MARGIN_MM
@@ -238,7 +221,7 @@ def caption(settings, data):
     return "\n\n".join(lines) + "\n"
 
 
-if __name__ == "__main__":
+def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description="draw the basin maps from paper/basin_maps.py's CSVs")
     ap.add_argument("--dir", default=os.path.join(here, "figures"), help="folder with basin_maps_settings.json and the CSVs")
@@ -250,7 +233,8 @@ if __name__ == "__main__":
     path = os.path.join(args.dir, "basin_maps_settings.json")
     if not os.path.exists(path):
         raise SystemExit(f"{path} not found: run paper/basin_maps.py first (it writes the settings and the CSVs)")
-    settings = json.load(open(path))
+    with open(path) as f:
+        settings = json.load(f)
     data = {}
     for k, panel in enumerate(settings["panels"]):
         i, j = divmod(k, len(settings["columns"]))
@@ -263,5 +247,10 @@ if __name__ == "__main__":
     print("legend labels: " + ", ".join(labels))
     colour_check(labels)
     cap = os.path.join(out_dir, "basin_maps_caption.txt")
-    open(cap, "w").write(caption(settings, data))
+    with open(cap, "w") as f:
+        f.write(caption(settings, data))
     print(f"saved {cap}")
+
+
+if __name__ == "__main__":
+    main()

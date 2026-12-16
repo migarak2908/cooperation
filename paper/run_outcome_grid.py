@@ -1,14 +1,15 @@
-# Individual-based runs for the outcome grid over the benefit interaction p and the starting allocation
-# s0 = (x1 - x2)/(x1 + x2), all at the starting total 2x*: every individual starts at (x*(1 + s0), x*(1 - s0)).
-# Calls run_individual_sim.py (unchanged) once per (p, s0) with REPLICATES replicates (independent
-# random streams from one seed), the whole population recorded every RECORD_EVERY generations.
-# Saves OUT_DIR/outcome_p{p}_s{s0}.npz, e.g. outcome_p0.82_s0.25.npz; a file that already exists is
-# skipped, so after a disconnect the same command carries on. Each run is written locally first and
-# copied when finished, so OUT_DIR (e.g. on Drive) never holds a half-written file.
-#
-# Usage:  python paper/run_outcome_grid.py --out-dir DIR --s0 0 1              (the s0 = 0 and 1 rows)
-#         python paper/run_outcome_grid.py --out-dir DIR --s0 0.25 0.5 0.75    (the middle rows)
-#         python paper/run_outcome_grid.py --out-dir DIR --s0 0 --p 0.82 --dry-run
+"""Individual-based runs for the outcome grid over the benefit interaction p and the starting allocation
+s0 = (x1 - x2)/(x1 + x2), all at the starting total 2x*: every individual starts at (x*(1 + s0), x*(1 - s0)).
+Calls run_individual_sim.py (unchanged) once per (p, s0) with REPLICATES replicates (independent
+random streams from one seed), the whole population recorded every RECORD_EVERY generations.
+Saves OUT_DIR/outcome_p{p}_s{s0}.npz, e.g. outcome_p0.82_s0.25.npz; a file that already exists is
+skipped, so after a disconnect the same command carries on. Each run is written locally first and
+copied when finished, so OUT_DIR (e.g. on Drive) never holds a half-written file.
+
+Usage:  python paper/run_outcome_grid.py --out-dir DIR --s0 0 1              (the s0 = 0 and 1 rows)
+        python paper/run_outcome_grid.py --out-dir DIR --s0 0.25 0.5 0.75    (the middle rows)
+        python paper/run_outcome_grid.py --out-dir DIR --s0 0 --p 0.82 --dry-run
+"""
 
 import argparse
 import os
@@ -56,7 +57,7 @@ def command(p, s0, out):
             "--seed", str(seed), "--out", out]
 
 
-if __name__ == "__main__":
+def main():
     ap = argparse.ArgumentParser(description="individual-based runs for the (p, s0) outcome grid")
     ap.add_argument("--out-dir", required=True, help="folder for the outcome_p*_s*.npz files (e.g. on Drive)")
     ap.add_argument("--s0", type=float, nargs="+", default=S0_VALUES, help=f"rows to run (default all: {S0_VALUES})")
@@ -107,3 +108,7 @@ if __name__ == "__main__":
               f"{len(todo) - n} runs left, about {left / 60:.0f} min", flush=True)
     if not args.dry_run:
         print(f"ALL DONE: {len(todo)} runs in {(time.time() - t_all) / 60:.0f} min", flush=True)
+
+
+if __name__ == "__main__":
+    main()

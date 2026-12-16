@@ -1,11 +1,12 @@
-# Paper figure: final population of replicate 0 in the (z1, z2) plane for three values of q, one panel
-# each (q < p, p < q < (p+1)/2, q > (p+1)/2), from run_individual_sim.py --record full files. Prints
-# every file's keys and shapes, then per replicate the final means of z1 and z2 and the share of
-# individuals with |z1 - z2| / (z1 + z2) > SPEC (specialists).
-# Saves paper/figures/ibs_regimes.pdf.
-#
-# Usage:  python paper/ibs_regimes.py
-#         python paper/ibs_regimes.py ibs_regime_q0.65.npz ibs_regime_q0.75.npz ibs_regime_q0.9.npz
+"""Paper figure: final population of replicate 0 in the (z1, z2) plane for three values of q, one panel
+each (q < p, p < q < (p+1)/2, q > (p+1)/2), from run_individual_sim.py --record full files. Prints
+every file's keys and shapes, then per replicate the final means of z1 and z2 and the share of
+individuals with |z1 - z2| / (z1 + z2) > SPEC (specialists).
+Saves paper/figures/ibs_regimes.pdf.
+
+Usage:  python paper/ibs_regimes.py
+        python paper/ibs_regimes.py ibs_regime_q0.65.npz ibs_regime_q0.75.npz ibs_regime_q0.9.npz
+"""
 
 import argparse
 import os
@@ -14,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import DOUBLE, GREY, letter, plt
+from style import DOUBLE, GREY, journal, letter, plt
 from coop.analysis import individual
 
 FILES = ["ibs_regime_q0.65.npz", "ibs_regime_q0.75.npz", "ibs_regime_q0.9.npz"]
@@ -51,7 +52,8 @@ def report(name, final, p, q):
         print(f"  {r:3d} {m1:8.4f} {m2:8.4f} {specialist_share(pop):10.3f}")
 
 
-if __name__ == "__main__":
+def main():
+    journal()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("files", nargs="*", default=FILES, help="three files, in the order of the panel titles")
     ap.add_argument("--out", default=OUT)
@@ -84,3 +86,7 @@ if __name__ == "__main__":
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, bbox_inches="tight")
     print(f"\nsaved {args.out}")
+
+
+if __name__ == "__main__":
+    main()

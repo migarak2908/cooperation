@@ -1,8 +1,10 @@
-# Parameter sweeps: which of a model's parameters vary, and over what. A sweep gives one figure
-# panel per pair of values of two panel parameters, and within each panel a grid over two more:
-# results arrays are laid out (start, panel a, panel b, grid row, grid column, ...).
-#
-# To add a sweep: add an entry to SWEEPS. Its four parameters must be the model's parameters.
+"""Parameter sweeps: which of a model's parameters vary, and over what.
+
+A sweep gives one figure panel per pair of values of two panel parameters, and within each panel a grid
+over two more: results arrays are laid out (start, panel a, panel b, grid row, grid column, ...).
+
+To add a sweep, add an entry to SWEEPS. Its four parameters must be the model's parameters.
+"""
 
 from dataclasses import dataclass, field, replace
 import numpy as np
@@ -10,7 +12,8 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Axis:
-    # n evenly spaced values from lo to hi
+    """n evenly spaced values from lo to hi."""
+
     lo: float
     hi: float
     skip_lo: bool = False          # True: start one step above lo (e.g. beta = 0 would divide by zero)
@@ -66,7 +69,7 @@ SWEEPS = {
 
 
 def with_values(sweep, values):
-    # the sweep with new values for some of its panel parameters, e.g. {"b2": [0.6, 0.8]}
+    """The sweep with new values for some of its panel parameters, e.g. {"b2": [0.6, 0.8]}."""
     panels = tuple((name, values.pop(name, vs)) for name, vs in sweep.panels)
     if values:
         raise SystemExit(f"--values: {', '.join(values)} not a panel parameter of sweep {sweep.name!r} "
@@ -75,15 +78,15 @@ def with_values(sweep, values):
 
 
 def changed_values(sweep):
-    # the panel parameters whose values differ from the sweep's defaults in SWEEPS, as "b2-0.6-0.8" for tags
+    """The panel parameters whose values differ from the sweep's defaults in SWEEPS, as "b2-0.6-0.8"."""
     default = dict(SWEEPS[sweep.name].panels)
     return [name + "-" + "-".join(f"{v:g}" for v in vs) for name, vs in sweep.panels if list(vs) != list(default[name])]
 
 
 def layout(sweep, n, n_starts):
-    # every run's start and parameter values, flattened from the results' array order
-    # (start, panel a, panel b, grid row, grid column); returns that shape, the start and panel
-    # indices of each run, and {parameter: value of each run}
+    """Every run's start and parameter values, flattened from the results' array order (start, panel a,
+    panel b, grid row, grid column). Returns that shape, the start and panel indices of each run, and
+    {parameter: value of each run}."""
     (a, a_values), (b, b_values) = sweep.panels
     (y, y_axis), (x, x_axis) = [(name, axis.values(n)) for name, axis in sweep.grid]
     I, Ia, Ib, Y, X = np.meshgrid(np.arange(n_starts), np.arange(len(a_values)), np.arange(len(b_values)),
@@ -93,7 +96,7 @@ def layout(sweep, n, n_starts):
 
 
 def describe(sweep, n):
-    # everything the analysis needs to know about the sweep, for the results file
+    """Everything the analysis needs to know about the sweep, for the results file."""
     (a, a_values), (b, b_values) = sweep.panels
     return dict(sweep=sweep.name, panel_names=[a, b], panel_values=[list(a_values), list(b_values)],
                 grid_names=[name for name, _ in sweep.grid],

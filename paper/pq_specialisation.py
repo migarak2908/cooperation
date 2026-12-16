@@ -1,11 +1,12 @@
-# Paper figure: specialisation of individuals (a) and of the population (b) over (p, q), for one
-# (b1', b2') panel of a p_q_near_one results file, with q = p and q = (p + 1)/2; the predicted
-# division-of-labour region is between them for p < 1 (orange lines). Values are
-# coop.analysis.specialisation.individual / population, averaged over starts.
-# Saves pq_specialisation_<tag>.pdf/.png next to the results file.
-#
-# Usage:  python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5
-#         python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5 --starts 0 3
+"""Paper figure: specialisation of individuals (a) and of the population (b) over (p, q), for one
+(b1', b2') panel of a p_q_near_one results file, with q = p and q = (p + 1)/2; the predicted
+division-of-labour region is between them for p < 1 (orange lines). Values are
+coop.analysis.specialisation.individual / population, averaged over starts.
+Saves pq_specialisation_<tag>.pdf/.png next to the results file.
+
+Usage:  python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5
+        python paper/pq_specialisation.py RESULTS.npz --panel b2=1.5 --starts 0 3
+"""
 
 import argparse
 import os
@@ -16,7 +17,7 @@ import matplotlib.patheffects as pe
 from matplotlib.colors import LinearSegmentedColormap
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import DOUBLE, letter, plt
+from style import DOUBLE, journal, letter, plt
 from coop.analysis import results, specialisation
 
 SEQ = LinearSegmentedColormap.from_list("seq", ["#f7f5ef", "#c5ddd4", "#7fb3a6", "#4a8f82"])
@@ -25,21 +26,6 @@ DOL = "#d9531e"
 HALO = [pe.withStroke(linewidth=2.2, foreground="white")]
 TICKS = [0.8, 0.9, 1.0, 1.1, 1.2]
 PANELS = [("individual", "Specialisation of individuals"), ("population", "Specialisation of the population")]
-
-
-def choose_panel(r, wanted):
-    # (i, j) of the panel with the wanted values; a parameter with a single value may be left out
-    names, values = r["panel_names"], r["panel_values"]
-    for name, vs in zip(names, values):
-        if name not in wanted and len(vs) == 1:
-            wanted[name] = vs[0]
-    options = "; ".join(f"{n} = {', '.join(f'{v:g}' for v in vs)}" for n, vs in zip(names, values))
-    if set(wanted) != set(names):
-        raise SystemExit(f"--panel: choose one panel, e.g. --panel {names[1]}={values[1][0]:g} ({options})")
-    ij = results.panel_index(r, **wanted)
-    if ij is None:
-        raise SystemExit(f"--panel: no panel with {', '.join(f'{k} = {v:g}' for k, v in wanted.items())} ({options})")
-    return ij
 
 
 def draw(ax, p, q, values, title, s):
@@ -84,7 +70,8 @@ def figure(maps, p, q, filename):
     plt.close(fig)
 
 
-if __name__ == "__main__":
+def main():
+    journal()
     parser = argparse.ArgumentParser()
     parser.add_argument("results", help="results file from run_simulation.py (p_q_near_one sweep)")
     parser.add_argument("--panel", metavar="NAME=V[,NAME=V]", default="",
@@ -98,8 +85,7 @@ if __name__ == "__main__":
         raise SystemExit(f"needs a (p, q) grid; this file's grid is {r['grid_names']}")
     if args.starts:
         r = results.keep_starts(r, args.starts)
-    wanted = {k: float(v) for k, v in (item.split("=") for item in args.panel.split(",") if item)}
-    i, j = choose_panel(r, wanted)
+    i, j = results.choose_panel(r, args.panel)
     maps = {key: results.average_over_starts(getattr(specialisation, key)(r["xs"], r["fs"], r))[i, j]
             for key, _ in PANELS}
 
@@ -108,3 +94,7 @@ if __name__ == "__main__":
     print(f"NaN cells (nobody invests): {int(np.isnan(maps['individual']).sum())} of {maps['individual'].size}")
     q, p = r["grid_axes"]
     figure(maps, p, q, os.path.join(os.path.dirname(os.path.abspath(args.results)), f"pq_specialisation_{r['tag']}"))
+
+
+if __name__ == "__main__":
+    main()

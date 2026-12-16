@@ -1,5 +1,5 @@
-# Files from run_individual_sim.py, and the figures every script draws from them. Needs numpy and
-# matplotlib only (no jax).
+"""Files from run_individual_sim.py, and the figures every script draws from them. Needs numpy and
+matplotlib only (no jax)."""
 
 import numpy as np
 import matplotlib
@@ -17,8 +17,8 @@ PER_REPLICATE = {"history", "pop0", "final", "mean_u", "mean_v", "var_u", "var_v
 
 
 def load(name, record=None):
-    # every array in the file, with a leading replicate axis even for a single replicate; record:
-    # "full" or "summary" to insist on that kind of file
+    """Every array in the file, with a leading replicate axis even for a single replicate. record: "full"
+    or "summary" to insist on that kind of file."""
     with np.load(name) as f:
         d = {k: f[k] for k in f.files}
     if record and str(d["record"]) != record:
@@ -30,16 +30,16 @@ def load(name, record=None):
 
 
 def lean(x):
-    # (x1 - x2) / (x1 + x2): -1 all good 2, 0 equal, +1 all good 1
+    """(x1 - x2) / (x1 + x2): -1 all good 2, 0 equal, +1 all good 1."""
     total = x[..., 0] + x[..., 1]
     return np.where(total > 0, (x[..., 0] - x[..., 1]) / np.where(total > 0, total, 1), 0.0)
 
 
 def plot_population(history, record_every, x_max, filename, bins=100, caption=None, x_star=None):
-    # history: (record, individual, trait), from generation 0. For each good, the share of the population
-    # at each investment against generation, good 1 blue and good 2 red, translucent so they blend to
-    # purple where they overlap; shading is the square root of the share, so small groups still show.
-    # caption: lines of text above the plot; x_star: dotted line at the balanced singular point
+    """For each good, the share of the population at each investment against generation, good 1 blue and
+    good 2 red, translucent so they blend to purple where they overlap; shading is the square root of the
+    share, so small groups still show. history: (record, individual, trait), from generation 0; caption:
+    lines of text above the plot; x_star: dotted line at the balanced singular point."""
     extent = [-record_every / 2, (len(history) - 0.5) * record_every, 0, x_max]
     edges = np.linspace(0, x_max, bins + 1)
     fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -63,9 +63,9 @@ def plot_population(history, record_every, x_max, filename, bins=100, caption=No
 
 
 def population_video(history, record_every, x_max, filename, fps=25, caption=None, x_star=None):
-    # history: (record, individual, trait), from generation 0. One frame per record: every individual
-    # as a small translucent dot in the (x1, x2) plane, coloured by lean, so dense clusters look solid.
-    # caption: lines of text above the plot; x_star: the balanced singular point (x*, x*) marked with a cross
+    """One frame per record: every individual as a small translucent dot in the (x1, x2) plane, coloured
+    by lean, so dense clusters look solid. history: (record, individual, trait), from generation 0;
+    caption: lines of text above the plot; x_star: the balanced singular point, marked with a cross."""
     from matplotlib.animation import FuncAnimation
     from matplotlib.cm import ScalarMappable
     fig, ax = plt.subplots(figsize=(7.5, 6.6) if caption else (6.2, 5.2))

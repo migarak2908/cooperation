@@ -143,8 +143,9 @@ python analyse_individual.py FILE.npz [...] [--out-dir DIR] [--replicate R] [--v
 
 ## Paper figures
 
-Each script in `paper/` makes one figure in the house style of `paper/style.py` (printed size,
-`SINGLE` / `DOUBLE` column widths, `letter()` for panel labels):
+Each script in `paper/` makes one figure, drawn at printed size with the settings in `paper/style.py`
+(`journal()` for the house style, `use_font()` for the journal figures, `SINGLE` / `DOUBLE` column
+widths, `letter()` for panel labels):
 
 | Script | Input | Figure |
 |---|---|---|
@@ -154,6 +155,11 @@ Each script in `paper/` makes one figure in the house style of `paper/style.py` 
 | `transect.py [--transect DIR --pilot DIR]` | `--record summary` files `q*.npz` | `paper/figures/transect*.pdf`: leans against q, final populations, var v over time |
 | `invasion_heatmap.py [--points p,q ...] [--b1 --b2]` | none (runs the engine itself; needs jax, scipy) | `paper/figures/invasion_heatmap.pdf`: invasion fitness of every mutant into a converged single specialist, for (p, q) with q < p, full domain and zoomed on the resident; prints whether the invadable region touches the resident and its distance (gap); `--path K`: the same map at K states along the engine's path from `--start` to the specialist, with the local curvature λ |
 | `reached_region.py RESULTS.npz [--ibs A B C D]` | a `reached` results file and four `--record full` files | `paper/figures/reached_region.pdf`: the engine's outcome over (q, b2') (`specialisation.outcome`) and the individual-based populations at four points |
+| `run_outcome_grid.py --out-dir DIR [--s0 ...] [--p ...] [--status] [--dry-run]` | none (runs `run_individual_sim.py`) | `DIR/outcome_p{p}_s{s0}.npz`: individual-based runs over p and the starting allocation s0; existing files are skipped |
+| `classify_outcomes.py DIR [--check]` | the `outcome_p*_s*.npz` files | `DIR/outcome_classification.csv`: each replicate's outcome; `--check`: how much each run still changed over its last 10% |
+| `make_outcome_grid.py DIR/outcome_classification.csv [--width double]` | that CSV | `outcome_grid.pdf/.png` next to it: the outcome of every replicate over (p, s0) |
+| `basin_maps.py [--n 50] [--out-dir DIR] [--compare-x-min]` | none (runs the engine; needs jax, scipy) | `basin_maps_*.csv` and `basin_maps_settings.json`: where the monomorphic dynamics converge from each start |
+| `plot_basin_maps.py [--dir DIR]` | those files | `basin_maps.pdf/.png` and `basin_maps_caption.txt` |
 
 ## Adding things
 
@@ -167,17 +173,19 @@ Each script in `paper/` makes one figure in the house style of `paper/style.py` 
 ```
 run_simulation.py         adaptive dynamics over a sweep -> results_<tag>.npz
 run_individual_sim.py     individual-based simulation -> .npz
+run_oss.py                oligomorphic stochastic simulation -> .npz
 analyse_individual.py     figures from individual-based files
 coop/
   sim/                    the simulation (needs jax)
     models.py             payoff models and their checks
     sweeps.py             parameter sweeps
     engine.py             the adaptive dynamics (Settings, simulate)
+    oss.py                the oligomorphic stochastic simulation (Settings, simulate)
   analysis/               reading files, measures and figures (numpy and matplotlib only)
     results.py            saving and loading results files
     specialisation.py     how specialised runs end up, and what their groups split into
     individual.py         loading individual-based files; population plot and video
     regimes.py            what theory expects of an individual-based run (its caption)
-paper/                    the paper's figures (style.py: the house style)
+paper/                    the paper's figures and the runs behind them (style.py: shared settings)
 archive/                  code no longer in use (see archive/README.md)
 ```

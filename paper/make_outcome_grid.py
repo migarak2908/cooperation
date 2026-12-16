@@ -1,13 +1,14 @@
-# Paper figure: the outcome of the individual-based runs over the benefit interaction p (columns) and the
-# starting allocation s0 (rows), from the CSV written by classify_outcomes.py. One block per (p, s0):
-# a single colour where every replicate has the same outcome; otherwise vertical stripes, one per
-# replicate in seed order, with the count of the most common outcome (e.g. "3/5") printed on the block.
-# A light grey band sits behind the p = 1 column. Only outcomes that occur are in the legend.
-# The run parameters for the caption are read from the outcome_p*_s*.npz files next to the CSV.
-# Saves outcome_grid[_double].pdf (vector, fonts embedded) and .png next to the CSV (or to --out).
-#
-# Usage:  python paper/make_outcome_grid.py DIR/outcome_classification.csv
-#         python paper/make_outcome_grid.py DIR/outcome_classification.csv --width double
+"""Paper figure: the outcome of the individual-based runs over the benefit interaction p (columns) and the
+starting allocation s0 (rows), from the CSV written by classify_outcomes.py. One block per (p, s0):
+a single colour where every replicate has the same outcome; otherwise vertical stripes, one per
+replicate in seed order, with the count of the most common outcome (e.g. "3/5") printed on the block.
+A light grey band sits behind the p = 1 column. Only outcomes that occur are in the legend.
+The run parameters for the caption are read from the outcome_p*_s*.npz files next to the CSV.
+Saves outcome_grid[_double].pdf (vector, fonts embedded) and .png next to the CSV (or to --out).
+
+Usage:  python paper/make_outcome_grid.py DIR/outcome_classification.csv
+        python paper/make_outcome_grid.py DIR/outcome_classification.csv --width double
+"""
 
 import argparse
 import csv
@@ -16,19 +17,15 @@ import os
 from collections import Counter
 
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
-from matplotlib import font_manager
 from matplotlib.patches import Patch, Rectangle
 
+from style import MM, plt, use_font
+
 # ---------- settings ----------
-MM = 1 / 25.4
 WIDTH_MM = {"single": 85, "double": 174}
 MARGIN_MM = dict(left=21, right=2, top=2, bottom=7)  # around the grid (bottom: tick labels and axis label)
 LEGEND_MM = 4                                       # the legend's strip, below the bottom margin
-FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]   # first one installed is used, for mathtext too
 FONT_SIZE = 7                                       # every text in the figure (pt)
 LINE_WIDTH = 0.6                                    # outlines (pt)
 P_VALUES = [0.82, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20]
@@ -47,24 +44,12 @@ COUNT_HALO = [pe.withStroke(linewidth=1.6, foreground="white")]   # behind the "
 DPI_PREVIEW = 300
 
 
-def use_font():
-    installed = {f.name for f in font_manager.fontManager.ttflist}
-    font = next(f for f in FONTS if f in installed)
-    plt.rcParams.update({
-        "font.family": "sans-serif", "font.sans-serif": [font], "mathtext.fontset": "custom",
-        "mathtext.rm": font, "mathtext.it": f"{font}:italic", "mathtext.bf": f"{font}:bold",
-        "font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
-        "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": LINE_WIDTH,
-        "pdf.fonttype": 42, "ps.fonttype": 42})
-    return font
-
-
 def key(p, s0):
     return round(float(p), 6), round(float(s0), 6)
 
 
 def read(path):
-    # {(p, s0): [outcome of replicate 0, 1, ...]}
+    """{(p, s0): [outcome of replicate 0, 1, ...]} from the classification CSV."""
     runs = {}
     with open(path) as f:
         for row in csv.DictReader(f):
@@ -73,8 +58,8 @@ def read(path):
 
 
 def run_parameters(folder):
-    # the caption's parameters from the outcome_p*_s*.npz files, each with the set of values found
-    # (one value unless files differ); None if there are no files
+    """The caption's parameters from the outcome_p*_s*.npz files, each with the set of values found (one
+    value unless files differ); None if there are no files."""
     fields = ["q", "b1", "b2", "replicates", "generations", "pop_size", "mutation_prob", "mutation_std",
               "selection", "update_fraction"]
     paths = glob.glob(os.path.join(folder, "outcome_p*_s*.npz"))
@@ -90,7 +75,8 @@ def run_parameters(folder):
 
 
 def figure(runs, used, out, width):
-    use_font()
+    use_font(**{"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
+                "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": LINE_WIDTH})
     a = 1.0                                          # block width (data units)
     b = a * BLOCK_ASPECT                             # block height
     gap = a * BLOCK_GAP
@@ -144,7 +130,29 @@ def figure(runs, used, out, width):
     print(f"saved {out}.pdf\nsaved {out}.png")
 
 
-if __name__ == "__main__":
+def print_caption(folder):
+    params = run_parameters(folder)
+    print("\nfor the caption:")
+    if params is None:
+        print(f"  no outcome_p*_s*.npz files in {folder}: the run parameters aren't in the CSV, so they can't "
+              f"be printed (keep the CSV next to the run files)")
+        return
+    values, totals, n = params
+
+    def fmt(k):
+        return ", ".join(f"{v:g}" for v in values[k]) + ("  (DIFFERS BETWEEN FILES)" if len(values[k]) > 1 else "")
+
+    print(f"  q = {fmt('q')}, b1' = {fmt('b1')}, b2' = {fmt('b2')}")
+    print("  starting total x1 + x2 = " + ", ".join(f"{t:g}" for t in totals)
+          + ("  (DIFFERS BETWEEN FILES)" if len(totals) > 1 else ""))
+    print(f"  replicates per (p, s0) = {fmt('replicates')}; run length = {fmt('generations')} generations")
+    print(f"  population size = {fmt('pop_size')}; mutation probability = {fmt('mutation_prob')}, "
+          f"mutation sd = {fmt('mutation_std')}; selection strength = {fmt('selection')}; "
+          f"update fraction = {fmt('update_fraction')}")
+    print(f"  ({n} run files)")
+
+
+def main():
     ap = argparse.ArgumentParser(description="outcome grid figure from classify_outcomes.py's CSV")
     ap.add_argument("csv", help="outcome_classification.csv")
     ap.add_argument("--width", choices=list(WIDTH_MM), default="single", help="single: 85 mm, double: 174 mm")
@@ -172,24 +180,12 @@ if __name__ == "__main__":
         print("cells with no runs (drawn as outlines): " + ", ".join(f"({p:.2f}, {s0:g})" for p, s0 in missing))
 
     folder = os.path.dirname(os.path.abspath(args.csv))
-    params = run_parameters(folder)
-    print("\nfor the caption:")
-    if params is None:
-        print(f"  no outcome_p*_s*.npz files in {folder}: the run parameters aren't in the CSV, so they can't "
-              f"be printed (keep the CSV next to the run files)")
-    else:
-        values, totals, n = params
-        def fmt(k):
-            return ", ".join(f"{v:g}" for v in values[k]) + ("  (DIFFERS BETWEEN FILES)" if len(values[k]) > 1 else "")
-        print(f"  q = {fmt('q')}, b1' = {fmt('b1')}, b2' = {fmt('b2')}")
-        print("  starting total x1 + x2 = " + ", ".join(f"{t:g}" for t in totals)
-              + ("  (DIFFERS BETWEEN FILES)" if len(totals) > 1 else ""))
-        print(f"  replicates per (p, s0) = {fmt('replicates')}; run length = {fmt('generations')} generations")
-        print(f"  population size = {fmt('pop_size')}; mutation probability = {fmt('mutation_prob')}, "
-              f"mutation sd = {fmt('mutation_std')}; selection strength = {fmt('selection')}; "
-              f"update fraction = {fmt('update_fraction')}")
-        print(f"  ({n} run files)")
+    print_caption(folder)
     print()
 
     out = args.out or os.path.join(folder, "outcome_grid" + ("_double" if args.width == "double" else ""))
     figure(runs, used, out, args.width)
+
+
+if __name__ == "__main__":
+    main()

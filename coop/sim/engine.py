@@ -1,20 +1,24 @@
-# Two-good adaptive dynamics with repeated branching, for any payoff model (coop/sim/models.py) over any
-# sweep (coop/sim/sweeps.py). Knows nothing about a particular model: gradients, Hessians and Jacobians
-# all come from jax applied to the model's payoff.
-#
-# Each run (one parameter point and one start) is advanced `chunk` steps at a time. After each chunk:
-#   - a stopped group on a saddle is pushed off it along the unstable direction
-#   - a stopped group at an attracting point whose payoff curves upwards splits in two
-#   - a run whose traits and shares have settled is finished
-#   - a run that is cycling gets a smaller time step, one that isn't a larger one (up to max_dt)
-# Runs start with 2 group slots and move up to 4, then 8, only if a split needs room.
+"""Two-good adaptive dynamics with repeated branching.
+
+Works for any payoff model (coop/sim/models.py) over any sweep (coop/sim/sweeps.py). It knows nothing
+about a particular model: gradients, Hessians and Jacobians all come from jax applied to the model's
+payoff.
+
+Each run (one parameter point and one start) is advanced `chunk` steps at a time. After each chunk:
+  - a stopped group on a saddle is pushed off it along the unstable direction
+  - a stopped group at an attracting point whose payoff curves upwards splits in two
+  - a run whose traits and shares have settled is finished
+  - a run that is cycling gets a smaller time step, one that isn't a larger one (up to max_dt)
+Runs start with 2 group slots and move up to 4, then 8, only if a split needs room.
+"""
 
 import time
 from collections import deque
 from dataclasses import dataclass, field
-import numpy as np
+
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from coop.sim import sweeps
 
@@ -62,8 +66,8 @@ class Settings:
 
 
 def largest_eigen(A):
-    # largest real part of the eigenvalues of a 2x2 matrix [[a, b], [c, d]] and a matching direction
-    # (its eigenvector when the eigenvalues are real); works for symmetric and non-symmetric A
+    """Largest real part of the eigenvalues of a 2x2 matrix [[a, b], [c, d]] and a matching direction
+    (its eigenvector when the eigenvalues are real); works for symmetric and non-symmetric A."""
     a, b, c, d = A[0, 0], A[0, 1], A[1, 0], A[1, 1]
     half_trace, det = (a + d) / 2, a * d - b * c
     lam = half_trace + jnp.sqrt(jnp.maximum(half_trace**2 - det, 0.0))
@@ -74,10 +78,10 @@ def largest_eigen(A):
 
 
 # ---------- one population: `chunk` steps, and the check after them ----------
-# xs: (K slots, 2 goods), fs: (K,); a slot with share 0 is unused. params: the run's parameter values
-# in model.params order.
 
 def make_engine(model, s):
+    """(run_chunk, check), jitted and vmapped over populations. Per population xs: (K slots, 2 goods),
+    fs: (K,), a slot with share 0 unused; params: the run's parameter values in model.params order."""
     payoff_of = lambda params: lambda y, xs, fs: jnp.sum(fs * model.payoff(y, xs, dict(zip(model.params, params))))
 
     def run_chunk(params, xs, fs, dt):
@@ -125,13 +129,13 @@ def make_engine(model, s):
         return xs, fs
 
     def check(params, xs, fs):
-        # Per group, with goods at a wall left out:
-        #   g:      size of the selection gradient (a good pushed against its wall counts as 0)
-        #   lam, v: largest curvature of a mutant's payoff and its direction (branching if lam > 0)
-        #   mu, u:  largest eigenvalue of the selection-gradient Jacobian, i.e. as the whole group moves,
-        #           and its direction (a saddle if mu > 0)
-        # Per run:
-        #   gap:    largest difference between a group's payoff and the average (shares still changing)
+        """Per group, with goods at a wall left out:
+          g:      size of the selection gradient (a good pushed against its wall counts as 0)
+          lam, v: largest curvature of a mutant's payoff and its direction (branching if lam > 0)
+          mu, u:  largest eigenvalue of the selection-gradient Jacobian, i.e. as the whole group moves,
+                  and its direction (a saddle if mu > 0)
+        Per run:
+          gap:    largest difference between a group's payoff and the average (shares still changing)"""
         payoff = payoff_of(params)
         alive = fs > 0
         free = (s.x_min < xs) & (xs < s.x_max)
@@ -160,7 +164,8 @@ def make_engine(model, s):
 # ---------- running every population until it has finished ----------
 
 class Runs:
-    # state of every run; slots up to the largest K, unused ones with share 0
+    """State of every run; slots up to the largest K, unused ones with share 0."""
+
     def __init__(self, model, sweep, s, n):
         starts = s.starts
         self.shape, (I, _, _), values = sweeps.layout(sweep, n, len(starts))   # (start, panel a, panel b, row, column)
@@ -188,8 +193,8 @@ class Runs:
 
 
 def advance(engine, s, runs, ids, K, size):
-    # one chunk for the runs in ids (all with K slots), then the check and the decisions;
-    # returns the runs that carry on at this K, and those that moved up to more slots
+    """One chunk for the runs in ids (all with K slots), then the check and the decisions. Returns the
+    runs that carry on at this K, and those that moved up to more slots."""
     run_chunk_all, check_all = engine
     ids = np.array(ids)
     padded = np.concatenate([ids, np.repeat(ids[:1], size - len(ids))])     # fixed batch size
@@ -238,8 +243,8 @@ def advance(engine, s, runs, ids, K, size):
 
 
 def split(s, runs, run, groups, v, K):
-    # split each group in groups along its direction v into a free slot, moving the run up to more
-    # slots if needed; returns the slot count used
+    """Split each group in groups along its direction v into a free slot, moving the run up to more
+    slots if needed. Returns the slot count used."""
     levels = s.k_levels[s.k_levels.index(K):]
     K = next((k for k in levels if (runs.fs[run, :k] == 0).sum() >= len(groups)), levels[-1])
     free = list(np.flatnonzero(runs.fs[run, :K] == 0))
@@ -258,9 +263,10 @@ def split(s, runs, run, groups, v, K):
 
 
 def simulate(model, sweep, s, n, record=None):
-    # every run of the sweep until it has finished; returns the final state (Runs.results).
-    # record: optional function of the Runs object, called once when they are created (before any
-    # chunk, so the start is recorded and can be changed) and after every chunk
+    """Every run of the sweep until it has finished; returns the final state (Runs.results).
+
+    record: optional function of the Runs object, called once when they are created (before any chunk,
+    so the start is recorded and can be changed) and after every chunk."""
     engine = make_engine(model, s)
     runs = Runs(model, sweep, s, n)
     if record:

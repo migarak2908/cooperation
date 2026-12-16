@@ -1,37 +1,33 @@
-# Journal figure: the (p, q) plane of a p_q_near_one results file, every cell coloured by the engine's
-# outcome (coop.analysis.specialisation.pq_outcome), exactly as classified: nothing masked or smoothed.
-# Lines q = p (dashed) and q = (p + 1)/2 (solid). Categories no cell uses are left out of the legend.
-# Drawn at printed size: 85 mm (single column) or, with --width double, 174 mm with this as panel a on
-# the left and the right half left empty for panel b. Plots saved data only; runs no simulation.
-# Needs a results file made after the engine started recording first_branch.
-# Saves pq_outcomes_<tag>[_double].pdf (vector, fonts embedded, colour grid rasterised) and a .png
-# preview next to the results file. Prints the parameters for the caption.
-#
-# Usage:  python paper/pq_outcomes.py RESULTS.npz
-#         python paper/pq_outcomes.py RESULTS.npz --width double --slice          (slice line at p = 0.85)
-#         python paper/pq_outcomes.py RESULTS.npz --slice 0.9 --letter --panel b2=1.5 --start 0
+"""Journal figure: the (p, q) plane of a p_q_near_one results file, every cell coloured by the engine's
+outcome (coop.analysis.specialisation.pq_outcome), exactly as classified: nothing masked or smoothed.
+Lines q = p (dashed) and q = (p + 1)/2 (solid). Categories no cell uses are left out of the legend.
+Drawn at printed size: 85 mm (single column) or, with --width double, 174 mm with this as panel a on
+the left and the right half left empty for panel b. Plots saved data only; runs no simulation.
+Needs a results file made after the engine started recording first_branch.
+Saves pq_outcomes_<tag>[_double].pdf (vector, fonts embedded, colour grid rasterised) and a .png
+preview next to the results file. Prints the parameters for the caption.
+
+Usage:  python paper/pq_outcomes.py RESULTS.npz
+        python paper/pq_outcomes.py RESULTS.npz --width double --slice          (slice line at p = 0.85)
+        python paper/pq_outcomes.py RESULTS.npz --slice 0.9 --letter --panel b2=1.5 --start 0
+"""
 
 import argparse
 import os
 import sys
 
 import numpy as np
-from matplotlib import font_manager
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from style import plt
-from pq_specialisation import choose_panel
+from style import MM, edges, plt, use_font
 from coop.analysis import results, specialisation
 
 # ---------- settings ----------
-MM = 1 / 25.4                                       # inches per mm
 WIDTH_MM = {"single": 85, "double": 174}
 AXES_MM = 66                                        # side of the (square) axes
 MARGIN_MM = dict(left=13, bottom=10, top=4)         # around the axes; the rest of the width is to the right
-FONTS = ["Arial", "Liberation Sans", "Helvetica", "DejaVu Sans"]   # first one installed is used, for mathtext too
 FONT_SIZE = 7                                       # ticks, axis labels, legend, line labels (pt)
 LETTER_SIZE = 8                                     # bold panel letter (pt)
 LINE_WIDTH = 0.8                                    # q = p, q = (p + 1)/2, slice line (pt)
@@ -56,26 +52,6 @@ PATCH_EDGE = "#7a7a7a"                              # outline of the legend swat
 # line labels: (p where the label sits, offset below the line in q, text)
 LINE_LABELS = [(1.135, -0.012, "$q = p$", lambda p: p),
                (1.120, -0.012, "$q = (p+1)/2$", lambda p: (p + 1) / 2)]
-
-
-def use_font():
-    installed = {f.name for f in font_manager.fontManager.ttflist}
-    font = next(f for f in FONTS if f in installed)
-    plt.rcParams.update({
-        "font.family": "sans-serif", "font.sans-serif": [font], "mathtext.fontset": "custom",
-        "mathtext.rm": font, "mathtext.it": f"{font}:italic", "mathtext.bf": f"{font}:bold",
-        "font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
-        "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE,
-        "axes.linewidth": FRAME_WIDTH, "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH,
-        "pdf.fonttype": 42, "ps.fonttype": 42, "savefig.dpi": DPI})
-    return font
-
-
-def edges(v):
-    # cell edges of an evenly spaced axis: halfway between neighbours, half a step beyond the ends
-    v = np.asarray(v, float)
-    mid = (v[1:] + v[:-1]) / 2
-    return np.concatenate([[v[0] - (mid[0] - v[0])], mid, [v[-1] + (v[-1] - mid[-1])]])
 
 
 def draw(ax, cat, p, q, used, slice_p=None):
@@ -113,7 +89,7 @@ def draw(ax, cat, p, q, used, slice_p=None):
 
 
 def check_overlaps(fig, ax, legend, cat, p, q):
-    # warn if the legend covers any cell that isn't "x* not reached", or a line or line label
+    """Warn if the legend covers any cell that isn't "x* not reached", or a line or line label."""
     fig.canvas.draw()
     to_data = ax.transData.inverted()
     (p0, q0), (p1, q1) = to_data.transform(legend.get_window_extent().get_points())
@@ -135,7 +111,9 @@ def check_overlaps(fig, ax, legend, cat, p, q):
 
 
 def figure(cat, p, q, used, filename, width, slice_p, letter):
-    use_font()
+    use_font(**{"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
+                "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": FRAME_WIDTH,
+                "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH, "savefig.dpi": DPI})
     w = WIDTH_MM[width]
     h = MARGIN_MM["bottom"] + AXES_MM + MARGIN_MM["top"]
     fig = plt.figure(figsize=(w * MM, h * MM))
@@ -150,7 +128,7 @@ def figure(cat, p, q, used, filename, width, slice_p, letter):
     print(f"saved {filename}.pdf\nsaved {filename}.png")
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("results", help="results file from run_simulation.py (p_q_near_one sweep)")
     parser.add_argument("--panel", metavar="NAME=V[,NAME=V]", default="",
@@ -167,8 +145,7 @@ if __name__ == "__main__":
     if r["grid_names"] != ["q", "p"]:
         raise SystemExit(f"needs a (p, q) grid; this file's grid is {r['grid_names']}")
     r = results.keep_starts(r, [args.start]) if len(r["starts"]) > 1 else r
-    wanted = {k: float(v) for k, v in (item.split("=") for item in args.panel.split(",") if item)}
-    i, j = choose_panel(r, wanted)
+    i, j = results.choose_panel(r, args.panel)
     cat = specialisation.pq_outcome(r)[0, i, j]
     capped = r["status"][0, i, j] == 2
     q, p = (np.asarray(a, float) for a in r["grid_axes"])
@@ -198,3 +175,7 @@ if __name__ == "__main__":
     tag = r["tag"] + ("_double" if args.width == "double" else "")
     out = os.path.join(os.path.dirname(os.path.abspath(args.results)), f"pq_outcomes_{tag}")
     figure(cat, p, q, used, out, args.width, args.slice, args.letter or args.width == "double")
+
+
+if __name__ == "__main__":
+    main()

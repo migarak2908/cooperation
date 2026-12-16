@@ -1,9 +1,28 @@
+"""Individual-based simulation of the two-good game (quadratic payoff, benefit flat past its peak).
+
+Each generation every individual x is focal once, in random order, a batch at a time (all of a batch read
+the population as it was before the batch):
+  - x's payoff P_x comes from one interaction with a random partner (not x)
+  - it is compared with the payoff P_y of another random individual y (not x), from y's own random partner
+  - x is replaced by an offspring of y with probability w = clip(K (P_y - P_x) / alpha, 0, 1), else of x;
+    K is the selection strength (--selection), alpha the largest possible payoff difference
+  - with probability mu both goods of the offspring mutate in one event, by sigma z1 and
+    sigma (rho z1 + sqrt(1 - rho^2) z2), z1, z2 standard normal; rho > 0 gives more variation in the total
+    investment, rho < 0 more in the allocation between the goods
+Investments stay in [0, X_MAX].
+
+--record full keeps the whole population every --record-every generations; --record summary keeps
+moments, edge counts and histograms of u = (x1 + x2)/sqrt(2) (total) and v = (x1 - x2)/sqrt(2)
+(allocation). Figures: analyse_individual.py.
+"""
+
 import argparse
-import numpy as np
+
 import jax
 import jax.numpy as jnp
-from coop.sim.models import quadratic
+import numpy as np
 
+from coop.sim.models import quadratic
 
 POP_SIZE = 10_000
 TRAITS = 2
@@ -18,31 +37,12 @@ HIST_BINS = 50                       # --record summary: bins of the u and v his
 FULL_REFUSE_GB = 4                   # --record full: refuse a history bigger than this, warn above FULL_WARN_GB
 FULL_WARN_GB = 1
 
-
-prm = {"b1": 7 / 4.6, "b2": 1.5, "p": 0.98, "q": 0.984}
+DEFAULT_PRM = {"b1": 7 / 4.6, "b2": 1.5, "p": 0.98, "q": 0.984}
 P = quadratic(flat_benefit=True).payoff          # P(own, partner, prm), the benefit flat past its peak
 
 
-"""
-Choose random focal individual x (in batches: each generation every individual is focal once, a
-batch of them at a time, all reading the population as it was before the batch)
-x replaced by offspring as follows
-Payoff_x is determined by single interaction with random member z of population (z != x)
-Payoff_x is compared to Payoff_y of another randomly chosen member y (y != x, y's partner != y)
-w = K (P_y - P_x) / alpha - clip to [0, 1], K = selection strength (--selection)
-alpha = largest possible payoff difference
-
-offspring replacing x has y as parent with w prob, else has x as parent with 1-w prob
-offspring inherits parental strategy, except with mu prob both traits mutate in one event:
-steps sigma*z1 and sigma*(rho*z1 + sqrt(1-rho^2)*z2), z1, z2 standard normal
-rho > 0: more variation in total investment, rho < 0: more in allocation between the goods
-
-Summaries use u = (x1 + x2)/sqrt(2) (total) and v = (x1 - x2)/sqrt(2) (allocation).
-"""
-
-
 def payoff_range(prm, x_max, n=21):
-    # largest payoff minus smallest, over every own and partner strategy in [0, x_max]^2 (n x n grid)
+    """Largest payoff minus smallest, over every own and partner strategy in [0, x_max]^2 (n x n grid)."""
     v = jnp.linspace(0, x_max, n)
     traits = jnp.stack(jnp.meshgrid(v, v), axis=-1).reshape(-1, TRAITS)
     payoffs = jax.vmap(lambda own: P(own, traits, prm))(traits)
@@ -50,25 +50,25 @@ def payoff_range(prm, x_max, n=21):
 
 
 def other(key, N, not_this):
-    # for each index in not_this, a random index from 0 to N - 1 that isn't it
+    """For each index in not_this, a random index from 0 to N - 1 that isn't it."""
     k = jax.random.randint(key, not_this.shape, 0, N - 1)
     return k + (k >= not_this)
 
 
 def correlated_steps(key, shape, sd, rho):
-    # normal steps (shape + (2,)), sd in each good, correlation rho between the goods
+    """Normal steps (shape + (2,)), sd in each good, correlation rho between the goods."""
     z = jax.random.normal(key, shape + (TRAITS,))
     return sd * jnp.stack([z[..., 0], rho * z[..., 0] + jnp.sqrt(1 - rho**2) * z[..., 1]], axis=-1)
 
 
 def hist_edges(x_max, bins=HIST_BINS):
-    # fixed bin edges covering every possible u and v for traits in [0, x_max]
+    """Fixed bin edges covering every possible u and v for traits in [0, x_max]."""
     r = x_max / np.sqrt(2)
     return np.linspace(0, 2 * r, bins + 1), np.linspace(-r, r, bins + 1)
 
 
 def summarise(pop, x_max, u_edges, v_edges):
-    # pop (N, 2) -> dict of summaries (see the module docstring for u and v)
+    """pop (N, 2) -> dict of summaries of u and v."""
     u = (pop[:, 0] + pop[:, 1]) / np.sqrt(2)
     v = (pop[:, 0] - pop[:, 1]) / np.sqrt(2)
     du, dv = u - u.mean(), v - v.mean()
@@ -84,10 +84,10 @@ def summarise(pop, x_max, u_edges, v_edges):
             "hist_u": hist(u, u_edges), "hist_v": hist(v, v_edges)}
 
 
-def main_sim(key, alpha, sigma, mu, pop0, prm, x_max, n_records, record_every, update_fraction, rho=0.0,
-             record="full", selection=1.0):
-    # record "full": (history (n_records, N, TRAITS), final population)
-    # record "summary": (dict of summaries, each with a leading n_records axis, final population)
+def simulate(key, pop0, prm, *, alpha, sigma, mu, rho, selection, x_max, n_records, record_every,
+             update_fraction, record):
+    """One run from pop0 (N, TRAITS). Returns (out, final population): with record "full", out is the
+    history (n_records, N, TRAITS); with "summary", a dict of summaries, each with a leading n_records axis."""
     N = pop0.shape[0]
     batch = max(1, round(update_fraction * N))
     if N % batch:
@@ -106,12 +106,9 @@ def main_sim(key, alpha, sigma, mu, pop0, prm, x_max, n_records, record_every, u
         w = jnp.clip(selection * (Py - Px) / alpha, 0.0, 1.0)
         copy = jax.random.uniform(k4, (batch,)) < w
         child = jnp.where(copy[:, None], pop[pi], pop[i])
-        # with prob mu both goods mutate in one event, sd sigma each, correlation rho
         mutate = jax.random.uniform(k5, (batch,)) < mu
         child = jnp.clip(child + mutate[:, None] * correlated_steps(k6, (batch,), sigma, rho), 0, x_max)
-        pop = pop.at[i].set(child)
-
-        return (pop, key), None
+        return (pop.at[i].set(child), key), None
 
     def one_generation(carry, _):
         # every individual is focal once, in random order, a batch at a time
@@ -131,17 +128,17 @@ def main_sim(key, alpha, sigma, mu, pop0, prm, x_max, n_records, record_every, u
 
 
 def start_population(key, start, sd, rho, pop_size, x_max):
-    # every individual at start, plus correlated normal deviations if sd > 0, clipped to [0, x_max]
+    """Every individual at start, plus correlated normal deviations if sd > 0, clipped to [0, x_max]."""
     pop0 = jnp.tile(jnp.array(start, jnp.float32), (pop_size, 1))
     if sd > 0:
         pop0 = jnp.clip(pop0 + correlated_steps(key, (pop_size,), sd, rho), 0, x_max)
     return pop0
 
 
-if __name__ == "__main__":
+def parse_args():
     ap = argparse.ArgumentParser(description="individual-based simulation; defaults are the settings above")
     for name in ("b1", "b2", "p", "q"):
-        ap.add_argument(f"--{name}", type=float, default=prm[name])
+        ap.add_argument(f"--{name}", type=float, default=DEFAULT_PRM[name])
     ap.add_argument("--generations", type=int, default=GENERATIONS)
     ap.add_argument("--start", type=float, nargs=2, default=START, metavar=("X1", "X2"))
     ap.add_argument("--start-sd", type=float, default=0.0,
@@ -161,6 +158,7 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="individual_sim.npz")
     args = ap.parse_args()
+
     for flag in ("rho", "start_rho"):
         if not -1 <= getattr(args, flag) <= 1:
             raise SystemExit(f"--{flag.replace('_', '-')} must be between -1 and 1, got {getattr(args, flag):g}")
@@ -169,16 +167,20 @@ if __name__ == "__main__":
     if args.record == "summary" and args.pop_size > np.iinfo(np.uint16).max:
         raise SystemExit(f"--record summary stores histogram counts as 16-bit, so --pop-size must be at most "
                          f"{np.iinfo(np.uint16).max}")
-    prm = {name: getattr(args, name) for name in ("b1", "b2", "p", "q")}
-    R, n_records = args.replicates, args.generations // args.record_every
-
     if args.record == "full":
-        gb = R * n_records * args.pop_size * TRAITS * 4 / 1e9
+        gb = args.replicates * (args.generations // args.record_every) * args.pop_size * TRAITS * 4 / 1e9
         if gb > FULL_REFUSE_GB:
             raise SystemExit(f"--record full would keep a {gb:.1f} GB history (limit {FULL_REFUSE_GB} GB); "
                              f"use --record summary, fewer --replicates or a larger --record-every")
         if gb > FULL_WARN_GB:
             print(f"warning: --record full keeps a {gb:.1f} GB history in memory and on disk")
+    return args
+
+
+def main():
+    args = parse_args()
+    prm = {name: getattr(args, name) for name in ("b1", "b2", "p", "q")}
+    R, n_records = args.replicates, args.generations // args.record_every
 
     # replicate 0 runs on the seed's key itself, so one replicate matches the single-run script;
     # the starting cloud has its own key folded from each replicate's, leaving the run's draws unchanged
@@ -192,19 +194,25 @@ if __name__ == "__main__":
     print("params:", prm, "rho:", args.rho)
     print(f"alpha = {alpha:.4f}")
 
-    sim = lambda k, p0: main_sim(k, alpha, args.mutation_std, args.mutation_prob, p0, prm, X_MAX, n_records,
-                                 args.record_every, args.update_fraction, args.rho, args.record, args.selection)
+    sim = lambda k, p0: simulate(k, p0, prm, alpha=alpha, sigma=args.mutation_std, mu=args.mutation_prob,
+                                 rho=args.rho, selection=args.selection, x_max=X_MAX, n_records=n_records,
+                                 record_every=args.record_every, update_fraction=args.update_fraction,
+                                 record=args.record)
     out, final = jax.jit(jax.vmap(sim))(keys, pop0)
 
     squeeze = (lambda a: np.asarray(a)[0]) if R == 1 else np.asarray     # one replicate: no replicate axis
     data = {"history": squeeze(out)} if args.record == "full" else {k: squeeze(a) for k, a in out.items()}
     u_edges, v_edges = hist_edges(X_MAX)
     np.savez(args.out, **data, pop0=squeeze(pop0), final=squeeze(final), alpha=alpha,
-             record_every=args.record_every, update_fraction=args.update_fraction, x_max=X_MAX, rho=args.rho, selection=args.selection,
-             **prm, generations=args.generations, start=np.array(args.start), start_sd=args.start_sd,
-             start_rho=args.start_rho, mutation_prob=args.mutation_prob, mutation_std=args.mutation_std,
-             pop_size=args.pop_size, replicates=R, record=args.record, seed=args.seed,
-             u_edges=u_edges, v_edges=v_edges)
+             record_every=args.record_every, update_fraction=args.update_fraction, x_max=X_MAX, rho=args.rho,
+             selection=args.selection, **prm, generations=args.generations, start=np.array(args.start),
+             start_sd=args.start_sd, start_rho=args.start_rho, mutation_prob=args.mutation_prob,
+             mutation_std=args.mutation_std, pop_size=args.pop_size, replicates=R, record=args.record,
+             seed=args.seed, u_edges=u_edges, v_edges=v_edges)
     print(f"saved {args.out}")
     if args.record == "full" and R == 1:
         print(f"next: python analyse_individual.py {args.out}")
+
+
+if __name__ == "__main__":
+    main()
