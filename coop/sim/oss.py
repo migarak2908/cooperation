@@ -1,287 +1,251 @@
-# Oligomorphic stochastic simulation (OSS) of the two-good game, after Ito & Dieckmann (2014,
-# J. Theor. Biol. 360: 290-314, Eqs. 8a/9a): a population of a few strains at their frequency
-# equilibrium, invaded one mutant at a time.
-#
-# State per run: up to K strains, strategy z_k (2 goods) and frequency f_k; unused slots have f = 0.
-# The arrays have K + 1 slots: a mutant always has a free slot, and a run whose population keeps
-# K + 1 strains stops with status OVERFLOW.
-#   W(y) = sum_j f_j P(y, z_j),  Wbar = sum_k f_k W(z_k),  s(y) = W(y) - Wbar (invasion fitness).
-#
-# One proposal: parent k with probability f_k; mutant y = z_k + N(0, sigma^2) in each good (rejected if
-# outside [0, z_max]^2); accepted with probability max(0, s(y)) / bound. bound is a local upper bound on
-# s: 2 x the largest s on a grid of mutants within BOUND_RADIUS sigma of every living strain (spacing
-# BOUND_STEP sigma, inside the box), at least BOUND_FLOOR, recomputed after every accepted invasion and at
-# every stopping check. A proposal with s > bound sets bound = 2 s and is discarded, with the rest of its
-# batch, and drawing goes on. Dividing by bound instead of a global payoff range only rescales time:
-# proposals are therefore not a time scale (n_proposals counts them).
-#
-# After an accepted invasion the new population comes from replicator dynamics
-#   df_i/dt = f_i (W(z_i) - Wbar),
-# started from the previous frequencies x (1 - EPS) and the mutant at EPS, with multiplicative steps
-# f_i <- f_i exp(dt g_i), g_i = W(z_i) - Wbar, renormalised; dt = min(0.1 / max|g|, 0.5 / D), D the
-# largest payoff difference between survivors against any one partner (keeps the step stable near an
-# equilibrium). Strains below F_EXTINCT are removed. Settled when max |g| over survivors < G_TOL; the
-# MAX_STEPS limit is only a safety net (an invasion that hits it counts as unsettled). Strains are never
-# merged. The survivors' frequencies are then polished with the linear solve sum_j P(z_i, z_j) f_j = c,
-# sum f = 1, but only if every polished frequency is positive; otherwise the replicator frequencies stay
-# ("polish skipped"). Every strain removed must have s < 0 against the new population (above
-# VIOLATION_TOL counts as a violation; the largest such s is kept).
-#
-# Proposals are drawn in batches: candidates are independent given the state, which changes only at
-# an acceptance or a bound raise, so taking the first event of a batch (counting the rejected proposals
-# before it) is the same as drawing them one at a time. A batch never runs past the next check,
-# snapshot or the proposal cap.
-# A run is driven from the host, one replicate at a time, so each can be timed and saved as it finishes:
-# advance() proposes (bound, batches, stopping checks) until a mutant is accepted or the run stops;
-# invade() is the replicator step for that mutant.
-# Stopping: every check_every proposals, s is evaluated on a grid of mutants within 3 sigma of every
-# living strain (spacing sigma / 4, inside the box); if none has s > S_TOL the run is finished.
+"""Oligomorphic stochastic simulation (OSS) of the two-good game, after Ito & Dieckmann (2014, J. Theor.
+Biol. 360: 290-314).
 
-import time
+A run holds up to K strains, each a strategy z_k (two goods) with a frequency f_k (sum 1). With
+    W(y) = sum_j f_j P(y, z_j),   Wbar = sum_k f_k W(z_k),   s(y) = W(y) - Wbar   (invasion fitness),
+one step is one successful invasion:
+  1. propose N candidate mutants: a parent with probability f_k, plus Normal(0, sigma) noise in each good;
+     candidates outside [0, z_max]^2 get weight 0
+  2. weight each by s(y) if s(y) > S_MIN, else 0
+  3. if every weight is 0, no nearby mutant can invade and the run has finished ("no invader"); otherwise
+     pick one with probability proportional to its weight (approximates Ito & Dieckmann's Eq. 9a; the
+     error shrinks as N grows)
+  4. the new population, found exactly: of the current strains plus the mutant (at most K + 1), every
+     non-empty subset is solved for the shares at which all its strains earn the same, sum_j f_j P(z_i, z_j)
+     = c, sum f = 1 (the others at 0). A subset is valid if all its shares are > 0 and no strain left out
+     has s > S_MIN against it. The valid subset with the fewest strains is the new population; if several
+     are valid this counts as "multiple equilibria"; if none is, the mutant is rejected ("no equilibrium")
+  5. if the new population has K + 1 strains, the two closest are merged (frequency-weighted mean
+     position, summed share)
+
+Runs are advanced together (vmap), SETTLE_WINDOW invasions per jitted chunk; a run that has stopped keeps
+its state. After each chunk the strains are grouped (strains within GROUP_DIST sigma of each other, single
+linkage); a run is "settled" if its groups have the same number, shares within SETTLE_SHARE and means
+within SETTLE_MOVE sigma of those at the end of the previous chunk. A run stops when there is no invader,
+when it has settled, or after MAX_INVASIONS ("capped").
+"""
+
+from dataclasses import dataclass
+from typing import NamedTuple
 
 import jax
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 
-EPS = 1e-4                   # the mutant's starting frequency
-F_EXTINCT = 1e-9             # strains below this frequency are removed
-G_TOL = 1e-9                 # replicator dynamics settled: every survivor's |W - Wbar| below this
-MAX_STEPS = 10 ** 6          # safety net: replicator steps before an invasion counts as unsettled
-STEP_MAX = 0.1               # largest |dt (W - Wbar)| in one step
-S_TOL = 1e-13                # stopping check: a grid mutant with s above this means not finished
-VIOLATION_TOL = 1e-12        # a removed strain with s above this counts as a violation
-GRID_RADIUS, GRID_STEP = 3.0, 0.25     # stopping check grid, in sigma
-BOUND_RADIUS, BOUND_STEP = 5.0, 0.5    # bound grid, in sigma
-BOUND_FLOOR = 1e-15
-BATCH = 1024                 # proposals drawn at once (at most check_every)
-SIDE_TOL = 0.01              # group_strains: |x1 - x2| within this counts as balanced
+MAX_STRAINS = 8            # K: strains a run can hold
+N_PROPOSALS = 2048         # candidate mutants per invasion
+S_MIN = 1e-6               # invasion fitness at or below this counts as 0 (float32; rounding is ~1e-8) ...
+S_MIN_X64 = 1e-9           # ... and with 64-bit floats
+MAX_INVASIONS = 3000       # a run stops ("capped") after this many invasions
+GROUP_DIST = 10.0          # strains within this many sigma of each other (single linkage) form a group
+SETTLE_WINDOW = 100        # invasions per chunk, and the window of the settled test:
+SETTLE_SHARE = 0.01        #   no group share changed by more than this
+SETTLE_MOVE = 0.25         #   and no group mean moved more than this many sigma
+MIN_SHARE = 0.01           # classification: smaller groups are ignored
+LEAN_TOL = 0.1             # classification: |x1 - x2| / (x1 + x2) below this is near the diagonal
+LEVEL_TOL = 0.01           # classification: totals x1 + x2 further apart than this are different levels;
+                           #   a total below it is no investment, both goods within it of z_max maximum
 
-RUNNING, FINISHED, CAPPED, OVERFLOW = 0, 1, 2, 3
-STATUS_NAMES = {RUNNING: "running", FINISHED: "finished", CAPPED: "capped", OVERFLOW: "overflow"}
-
-
-def grid_offsets(sigma, radius, step):
-    # offsets within radius sigma, spacing step sigma, without (0, 0)
-    n = int(round(radius / step))
-    i = jnp.arange(-n, n + 1)
-    g = jnp.stack(jnp.meshgrid(i, i), axis=-1).reshape(-1, 2)
-    keep = (jnp.sum(g ** 2, axis=1) <= n ** 2) & jnp.any(g != 0, axis=1)
-    return g[keep] * (step * sigma)
+RUNNING, NO_INVADER, SETTLED, CAPPED = 0, 1, 2, 3
+REASONS = ["running", "no invader", "settled", "capped"]
 
 
-def check_offsets(sigma):
-    return grid_offsets(sigma, GRID_RADIUS, GRID_STEP)
+@dataclass(frozen=True)
+class Settings:
+    sigma: float = 0.005                 # mutation sd in each good
+    z_max: float = 0.5                   # investments stay in [0, z_max]
+    max_strains: int = MAX_STRAINS
+    n_proposals: int = N_PROPOSALS
+    s_min: float = S_MIN
+    max_invasions: int = MAX_INVASIONS
+    group_dist: float = GROUP_DIST
 
 
-def group_strains(z, f, tol=SIDE_TOL):
-    # final strains grouped by side: "good 1" (x1 - x2 > tol), "good 2" (x2 - x1 > tol), "balanced"
-    # (|x1 - x2| <= tol); per side the total frequency, the frequency-weighted mean strategy and the
-    # number of strains (sides without strains are left out)
-    z, f = np.asarray(z), np.asarray(f)
-    d = z[:, 0] - z[:, 1]
-    out = {}
-    for name, m in (("good 1", d > tol), ("good 2", d < -tol), ("balanced", np.abs(d) <= tol)):
-        m = m & (f > 0)
-        if m.any():
-            out[name] = dict(share=float(f[m].sum()), mean=f[m] @ z[m] / f[m].sum(), n=int(m.sum()))
-    return out
+class Run(NamedTuple):
+    key: jax.Array
+    z: jax.Array               # strategies (K, 2), 0 in empty slots
+    f: jax.Array               # frequencies (K,), 0 in empty slots
+    reason: jax.Array          # RUNNING or why the run stopped
+    invasions: jax.Array
+    merges: jax.Array
+    multiple: jax.Array        # invasions with more than one valid subset
+    no_equilibrium: jax.Array  # chosen mutants rejected because no subset was valid
+    first_two: jax.Array       # invasion after which two groups first coexisted (-1: never)
 
 
-def make_oss(payoff, prm, sigma, x_max, max_strains, check_every, max_proposals, record_every):
-    # returns run(key, start) -> dict of numpy results for one replicate, with its wall times
-    C = max_strains + 1
-    B = min(BATCH, check_every)
-    n_records = max_proposals // record_every if record_every > 0 else 0
-    stop_offsets = grid_offsets(sigma, GRID_RADIUS, GRID_STEP)
-    bound_offsets = grid_offsets(sigma, BOUND_RADIUS, BOUND_STEP)
-    idx = jnp.arange(C)
-    big = jnp.iinfo(jnp.int64).max
+# ---------- groups ----------
 
-    def W(y, z, f):
-        # sum_j f_j P(y, z_j) for mutants y (..., 2); empty slots (f = 0) contribute nothing, even as NaN
-        return jnp.sum(jnp.where(f > 0, payoff(y[..., None, :], z, prm), 0.0) * f, axis=-1)
+def group_labels(z, alive, dist):
+    """Each strain's group: the lowest index linked to it by a chain of strains within dist of each other."""
+    linked = (jnp.linalg.norm(z[:, None] - z[None], axis=-1) <= dist) & alive[:, None] & alive[None, :]
+    for _ in range((len(z) - 1).bit_length()):           # each squaring doubles the chain length covered
+        linked = linked | (linked.astype(jnp.float32) @ linked.astype(jnp.float32) > 0)
+    return jnp.argmax(linked, axis=1)
 
-    def grid_s(z, f, offsets):
-        # s on the grid around every living strain; -inf outside the box and around empty slots
-        Y = z[:, None, :] + offsets[None, :, :]
-        inside = jnp.all((Y >= 0) & (Y <= x_max), axis=-1) & (f > 0)[:, None]
-        return jnp.where(inside, W(Y, z, f) - f @ W(z, z, f), -jnp.inf)
 
-    def local_bound(z, f):
-        return jnp.maximum(2 * jnp.max(grid_s(z, f, bound_offsets)), BOUND_FLOOR)
+def groups(z, f, dist):
+    """(shares, frequency-weighted means) of the groups of the strains with f > 0."""
+    z, f = np.asarray(z, float), np.asarray(f, float)
+    alive = f > 0
+    labels = np.asarray(group_labels(jnp.asarray(z), jnp.asarray(alive), dist))
+    roots = [k for k in range(len(f)) if alive[k] and labels[k] == k]
+    shares = np.array([f[labels == k].sum() for k in roots])
+    means = np.array([f[labels == k] @ z[labels == k] for k in roots]).reshape(-1, 2) / shares[:, None]
+    return shares, means
 
-    def polish(A, alive):
-        # linear solve on the survivors: A_SS f_S = c, sum f_S = 1
-        a = alive.astype(A.dtype)
-        M = jnp.zeros((C + 1, C + 1), A.dtype)
-        M = M.at[:C, :C].set(jnp.where(alive[:, None], jnp.where(alive[None, :], A, 0.0),
-                                       jnp.eye(C, dtype=A.dtype)))
-        M = M.at[:C, C].set(-a)
-        M = M.at[C, :C].set(a)
-        rhs = jnp.zeros(C + 1, A.dtype).at[C].set(1.0)
-        return jnp.linalg.solve(M, rhs)[:C]
 
-    def invade(st):
-        # the population after the pending mutant joins (the replicator step)
-        y = st["pending_y"]
-        z, f = st["z"], st["f"]
-        live_before = jnp.sum(f > 0)
-        slot = jnp.argmax(f <= 0)
-        z = z.at[slot].set(y)
-        alive0 = (f > 0) | (idx == slot)
-        A = jnp.where(alive0[:, None] & alive0[None, :], payoff(z[:, None, :], z[None, :, :], prm), 0.0)
-        f0 = jnp.where(idx == slot, EPS, f * (1 - EPS))
+def same_groups(a, b, move):
+    """Same number of groups, each matched to the nearest one in the other within move and SETTLE_SHARE."""
+    (sa, ma), (sb, mb) = a, b
+    if len(sa) != len(sb):
+        return False
+    d = np.linalg.norm(ma[:, None] - mb[None], axis=-1)
+    nearest = d.argmin(axis=1)
+    return bool(np.all(d.min(axis=1) <= move) and np.all(np.abs(sa - sb[nearest]) <= SETTLE_SHARE))
 
-        def gaps(fr, alive):
-            w = A @ fr
-            return jnp.where(alive, w - fr @ w, 0.0)
 
-        def cond(c):
-            fr, alive, n = c
-            return (n < MAX_STEPS) & (jnp.max(jnp.abs(gaps(fr, alive))) >= G_TOL)
+def classify(shares, means, z_max):
+    keep = shares >= MIN_SHARE
+    means = means[keep]
+    total = means.sum(axis=1)
+    lean = (means[:, 0] - means[:, 1]) / np.maximum(total, 1e-12)
+    diagonal = np.abs(lean) < LEAN_TOL
+    if np.all(total < LEVEL_TOL):
+        return "no investment"
+    if np.all(means >= z_max - LEVEL_TOL):
+        return "maximum investment"
+    if np.any(~diagonal & (lean > 0)) and np.any(~diagonal & (lean < 0)):
+        return "division of labour" + (" + generalists" if diagonal.any() else "")
+    if len(means) == 1:
+        return "generalists" if diagonal[0] else "one good"
+    if not diagonal.any():
+        return "one good"
+    if diagonal.all() and np.ptp(total) > LEVEL_TOL:
+        return "investors + free riders"
+    return "other"
 
-        def step(c):
-            fr, alive, n = c
-            g = gaps(fr, alive)
-            Aa = jnp.where(alive[:, None], A, jnp.nan)
-            D = jnp.nanmax(jnp.nanmax(Aa, axis=0) - jnp.nanmin(Aa, axis=0))
-            dt = jnp.minimum(STEP_MAX / jnp.max(jnp.abs(g)), 0.5 / jnp.maximum(D, 1e-300))
-            fr = fr * jnp.exp(dt * g)
-            fr = fr / jnp.sum(fr)
-            alive = alive & (fr >= F_EXTINCT)
-            fr = jnp.where(alive, fr, 0.0)
-            return fr / jnp.sum(fr), alive, n + 1
 
-        fr, alive, n = jax.lax.while_loop(cond, step, (f0, alive0, jnp.int64(0)))
-        fp = polish(A, alive)
-        polished = jnp.all(jnp.isfinite(fp)) & jnp.all(jnp.where(alive, fp > 0, True))
-        fs = jnp.where(polished, jnp.where(alive, fp, 0.0), fr)
-        # violations: removed strains that could invade the new population
-        s = A @ fs - fs @ A @ fs
-        viol = alive0 & ~alive & (s > VIOLATION_TOL)
-        live = jnp.sum(alive)
+# ---------- one invasion ----------
 
-        new = dict(st)
-        new["z"] = jnp.where(alive[:, None], z, 0.0)
-        new["f"] = fs
-        new["pending"] = jnp.bool_(False)
-        new["bound_stale"] = jnp.bool_(True)
-        new["n_accepted"] = st["n_accepted"] + 1
-        new["n_unsettled"] = st["n_unsettled"] + (n >= MAX_STEPS)
-        new["n_polish_skipped"] = st["n_polish_skipped"] + ~polished
-        new["n_violations"] = st["n_violations"] + jnp.sum(viol)
-        new["max_violation_s"] = jnp.maximum(st["max_violation_s"], jnp.max(jnp.where(viol, s, -jnp.inf)))
-        new["max_replicator_steps"] = jnp.maximum(st["max_replicator_steps"], n)
-        first = (st["coexist_proposal"] < 0) & (live >= 2)
-        new["coexist_proposal"] = jnp.where(first, st["n_proposals"], st["coexist_proposal"])
-        new["coexist_z"] = jnp.where(first, new["z"], st["coexist_z"])
-        new["coexist_f"] = jnp.where(first, new["f"], st["coexist_f"])
-        new["n_back_to_one"] = st["n_back_to_one"] + ((live_before >= 2) & (live == 1))
-        new["status"] = jnp.where(live > max_strains, OVERFLOW, st["status"])
-        return new
+def make_chunk(payoff, s):
+    """chunk(run, prm): SETTLE_WINDOW invasions of one run (vmap it over runs)."""
+    K, N = s.max_strains, s.n_proposals
+    n = K + 1                                                   # the strains plus the mutant
+    subsets = jnp.asarray((np.arange(1, 2 ** n)[:, None] >> np.arange(n)) & 1 == 1)   # every non-empty subset
+    sizes = subsets.sum(axis=1)
 
-    def record(st):
-        # snapshot if the run is exactly at a snapshot point
-        if not n_records:
-            return st
-        rec = st["n_proposals"] == st["next_record"]
-        r = jnp.minimum(st["rec_n"], n_records - 1)
-        st = dict(st)
-        st["rec_z"] = jnp.where(rec, st["rec_z"].at[r].set(st["z"]), st["rec_z"])
-        st["rec_f"] = jnp.where(rec, st["rec_f"].at[r].set(st["f"]), st["rec_f"])
-        st["rec_proposal"] = jnp.where(rec, st["rec_proposal"].at[r].set(st["n_proposals"]), st["rec_proposal"])
-        st["rec_accepted"] = jnp.where(rec, st["rec_accepted"].at[r].set(st["n_accepted"]), st["rec_accepted"])
-        st["rec_n"] = st["rec_n"] + rec
-        st["next_record"] = jnp.where(rec, st["next_record"] + record_every, st["next_record"])
-        return st
+    def equilibrium(A, present):
+        # (shares, valid subset found, more than one valid) for payoff matrix A (n, n) of the present strains
+        inside = subsets[:, :, None] & subsets[:, None, :]
+        m = subsets.astype(A.dtype)
+        M = jnp.zeros((len(subsets), n + 1, n + 1), A.dtype)
+        M = M.at[:, :n, :n].set(jnp.where(inside, A, jnp.where(subsets[:, :, None], 0.0, jnp.eye(n))))
+        M = M.at[:, :n, n].set(-m).at[:, n, :n].set(m)          # A f - c = 0 inside the subset, sum f = 1
+        rhs = jnp.zeros((len(subsets), n + 1), A.dtype).at[:, n].set(1.0)
+        f = jnp.linalg.solve(M, rhs[..., None])[..., :n, 0]
+        w = f @ A.T
+        s_out = w - jnp.sum(f * w, axis=1, keepdims=True)       # invasion fitness against each subset's population
+        valid = (jnp.all(present | ~subsets, axis=1) & jnp.all(jnp.isfinite(f), axis=1)
+                 & jnp.all(jnp.where(subsets, f > 0, True), axis=1)
+                 & jnp.all(jnp.where(present & ~subsets, s_out <= s.s_min, True), axis=1))
+        best = jnp.argmin(jnp.where(valid, sizes, n + 1))
+        return jnp.where(subsets[best], f[best], 0.0), valid.any(), valid.sum() > 1
 
-    def batch(st):
-        key, k1, k2, k3 = jax.random.split(st["key"], 4)
-        z, f, bound = st["z"], st["f"], st["bound"]
-        stop_at = jnp.minimum(jnp.minimum(st["next_check"], st["next_record"]), max_proposals)
-        left = stop_at - st["n_proposals"]
-        parent = jax.random.categorical(k1, jnp.log(f), shape=(B,))
-        y = z[parent] + sigma * jax.random.normal(k2, (B, 2), z.dtype)
-        u = jax.random.uniform(k3, (B,), z.dtype)
-        s = jnp.where(jnp.all((y >= 0) & (y <= x_max), axis=-1), W(y, z, f) - f @ W(z, z, f), -jnp.inf)
-        valid = jnp.arange(B) < left
-        over = valid & (s > bound)                       # bound too small: raise it, discard from here on
-        acc = valid & (u * bound < s) & ~over
-        first_over = jnp.where(jnp.any(over), jnp.argmax(over), B)
-        first_acc = jnp.where(jnp.any(acc), jnp.argmax(acc), B)
-        hit = first_acc < first_over
-        raised = ~hit & (first_over < B)
-        used = jnp.where(hit, first_acc + 1, jnp.where(raised, first_over, jnp.minimum(B, left)))
-        st = dict(st, key=key)
-        st["n_proposals"] = st["n_proposals"] + used
-        st["bound"] = jnp.where(raised, 2 * s[jnp.minimum(first_over, B - 1)], bound)
-        st["n_bound_raises"] = st["n_bound_raises"] + raised
-        st["pending"] = hit
-        st["pending_y"] = jnp.where(hit, y[jnp.minimum(first_acc, B - 1)], st["pending_y"])
-        # a snapshot at an acceptance is taken after the invasion (at the start of the next advance)
-        return jax.lax.cond(hit, lambda s_: s_, record, st)
+    def merge_closest(z, f):
+        alive = f > 0
+        d = jnp.linalg.norm(z[:, None] - z[None], axis=-1)
+        d = jnp.where(alive[:, None] & alive[None, :] & jnp.triu(jnp.ones((n, n), bool), 1), d, jnp.inf)
+        i, j = jnp.argmin(d) // n, jnp.argmin(d) % n
+        merged = (f[i] * z[i] + f[j] * z[j]) / (f[i] + f[j])
+        return z.at[i].set(merged).at[j].set(0.0), f.at[i].add(f[j]).at[j].set(0.0)
 
-    def segment(st):
-        # batches up to the next check, the cap or an accepted mutant; then, unless a mutant is pending,
-        # the check and a new bound
-        st = jax.lax.while_loop(
-            lambda s_: ((s_["n_proposals"] < jnp.minimum(s_["next_check"], max_proposals))
-                        & (s_["status"] == RUNNING) & ~s_["pending"]),
-            batch, st)
-        at_check = ~st["pending"] & (st["n_proposals"] == st["next_check"])
-        done = at_check & (st["status"] == RUNNING) & ~jnp.any(grid_s(st["z"], st["f"], stop_offsets) > S_TOL)
-        st["status"] = jnp.where(done, FINISHED, st["status"])
-        st["status"] = jnp.where(~st["pending"] & (st["status"] == RUNNING) & (st["n_proposals"] >= max_proposals),
-                                 CAPPED, st["status"])
-        st["bound"] = jnp.where(at_check, local_bound(st["z"], st["f"]), st["bound"])
-        st["next_check"] = jnp.where(at_check, st["next_check"] + check_every, st["next_check"])
-        return st
+    def invade(run, prm):
+        key, k_parent, k_noise, k_pick = jax.random.split(run.key, 4)
+        z, f = run.z, run.f
+        alive = f > 0
 
-    def advance(st):
-        # propose until a mutant is accepted (pending) or the run has stopped
-        st = dict(st)
-        st["bound"] = jnp.where(st["bound_stale"], local_bound(st["z"], st["f"]), st["bound"])
-        st["bound_stale"] = jnp.bool_(False)
-        st = record(st)
-        return jax.lax.while_loop(lambda s_: (s_["status"] == RUNNING) & ~s_["pending"], segment, st)
+        # 1-3: candidates, their invasion fitness, and one picked by weight
+        W = lambda y: jnp.where(alive, payoff(y[:, None], z[None], prm), 0.0) @ f
+        parent = jax.random.categorical(k_parent, jnp.log(f), shape=(N,))
+        y = z[parent] + s.sigma * jax.random.normal(k_noise, (N, 2), z.dtype)
+        inside = jnp.all((y >= 0) & (y <= s.z_max), axis=-1)
+        s_y = W(y) - f @ W(z)
+        weight = jnp.where(inside & (s_y > s.s_min), s_y, 0.0)
+        found = weight.sum() > 0
+        pick = jax.random.categorical(k_pick, jnp.log(weight))
 
-    def init(key, start):
-        dt = jnp.float64
-        z = jnp.zeros((C, 2), dt).at[0].set(jnp.asarray(start, dt))
-        f = jnp.zeros(C, dt).at[0].set(1.0)
-        i0 = jnp.int64(0)
-        st = dict(key=key, z=z, f=f, n_proposals=i0, status=jnp.int64(RUNNING), bound=jnp.float64(0.0),
-                  bound_stale=jnp.bool_(True), pending=jnp.bool_(False), pending_y=jnp.zeros(2, dt),
-                  next_check=jnp.int64(check_every), next_record=jnp.int64(record_every if n_records else big),
-                  n_accepted=i0, n_unsettled=i0, n_polish_skipped=i0, n_violations=i0, n_back_to_one=i0,
-                  n_bound_raises=i0, max_violation_s=jnp.float64(-jnp.inf), max_replicator_steps=i0,
-                  coexist_proposal=jnp.int64(-1), coexist_z=jnp.zeros((C, 2), dt), coexist_f=jnp.zeros(C, dt))
-        if n_records:
-            st.update(rec_z=jnp.full((n_records, C, 2), jnp.nan, dt), rec_f=jnp.full((n_records, C), jnp.nan, dt),
-                      rec_proposal=jnp.full(n_records, -1, jnp.int64), rec_accepted=jnp.full(n_records, -1, jnp.int64),
-                      rec_n=i0)
-        return st
+        # 4: the new population among the strains and the mutant
+        z = jnp.concatenate([z, y[pick][None]])
+        present = jnp.append(alive, True)
+        f, solved, multiple = equilibrium(payoff(z[:, None], z[None], prm), present)
 
-    advance_j, invade_j = jax.jit(advance), jax.jit(invade)
+        # 5: back to K strains: merge the two closest if all K + 1 survive, then drop the empty slot
+        full = jnp.all(f > 0)
+        zm, fm = merge_closest(z, f)
+        z, f = jnp.where(full, zm, z), jnp.where(full, fm, f)
+        z = jnp.where(f[:, None] > 0, z, 0.0)
+        keep = jnp.argsort(f <= 0, stable=True)[:K]             # occupied slots first
+        z, f = z[keep], f[keep]
 
-    def run(key, start):
-        # one replicate to the end; returns its results and the wall time proposing (including the bound
-        # and the stopping checks) and in the replicator step
-        st = init(key, start)
-        t_propose = t_replicator = 0.0
-        while True:
-            t = time.perf_counter()
-            st = jax.block_until_ready(advance_j(st))
-            t_propose += time.perf_counter() - t
-            if not bool(st["pending"]):
-                break
-            t = time.perf_counter()
-            st = jax.block_until_ready(invade_j(st))
-            t_replicator += time.perf_counter() - t
-        out = {k: np.asarray(v) for k, v in st.items()
-               if k not in ("key", "next_check", "next_record", "pending", "pending_y", "bound_stale")}
-        out["seconds_proposing"], out["seconds_replicator"] = t_propose, t_replicator
-        return out
+        invasions = run.invasions + 1
+        n_groups = jnp.sum((f > 0) & (group_labels(z, f > 0, s.group_dist * s.sigma) == jnp.arange(K)))
+        new = run._replace(key=key, z=z, f=f, invasions=invasions, merges=run.merges + full,
+                           multiple=run.multiple + multiple,
+                           first_two=jnp.where((run.first_two < 0) & (n_groups >= 2), invasions, run.first_two),
+                           reason=jnp.where(invasions >= s.max_invasions, CAPPED, RUNNING))
+        rejected = run._replace(key=key, no_equilibrium=run.no_equilibrium + (found & ~solved))
+        stopped = run._replace(key=key, reason=jnp.where(run.reason == RUNNING, NO_INVADER, run.reason))
+        running = run.reason == RUNNING
+        pick_tree = lambda c, a, b: jax.tree.map(lambda x, y: jnp.where(c, x, y), a, b)
+        return pick_tree(running & found & solved, new, pick_tree(running & found, rejected, stopped))
 
-    return run
+    def chunk(run, prm):
+        run, _ = jax.lax.scan(lambda run, _: (invade(run, prm), None), run, None, length=SETTLE_WINDOW)
+        return run
+
+    return chunk
+
+
+# ---------- many runs ----------
+
+def simulate(payoff, prm, starts, keys, s, on_chunk=None):
+    """Runs from starts (R, 2) with random keys (R,) and parameters prm {name: (R,)}, until every run has
+    stopped. Returns the results dict (see results()); on_chunk(results) is called after every chunk."""
+    R, K = len(starts), s.max_strains
+    z = jnp.zeros((R, K, 2)).at[:, 0].set(jnp.asarray(starts))
+    f = jnp.zeros((R, K)).at[:, 0].set(1.0)
+    zero = jnp.zeros(R, jnp.int32)
+    runs = Run(key=keys, z=z, f=f, reason=zero, invasions=zero, merges=zero, multiple=zero, no_equilibrium=zero,
+               first_two=zero - 1)
+    prm = {k: jnp.asarray(v) for k, v in prm.items()}
+    chunk = jax.jit(jax.vmap(make_chunk(payoff, s)))
+    previous = None
+    while True:
+        runs = chunk(runs, prm)
+        reason = np.asarray(runs.reason).copy()
+        now = [groups(runs.z[r], runs.f[r], s.group_dist * s.sigma) for r in range(R)]
+        if previous is not None:
+            for r in np.flatnonzero(reason == RUNNING):
+                if same_groups(previous[r], now[r], SETTLE_MOVE * s.sigma):
+                    reason[r] = SETTLED
+        runs = runs._replace(reason=jnp.asarray(reason, jnp.int32))
+        previous = now
+        out = results(runs, now, s)
+        if on_chunk:
+            on_chunk(out)
+        if np.all(reason != RUNNING):
+            return out
+
+
+def results(runs, grouped, s):
+    R, K = runs.f.shape
+    share, mean = np.zeros((R, K)), np.full((R, K, 2), np.nan)
+    for r, (sh, m) in enumerate(grouped):
+        share[r, :len(sh)], mean[r, :len(sh)] = sh, m
+    return dict(z=np.asarray(runs.z), f=np.asarray(runs.f), group_share=share, group_mean=mean,
+                n_groups=np.array([len(sh) for sh, _ in grouped]),
+                label=np.array([classify(sh, m, s.z_max) for sh, m in grouped]),
+                reason=np.array([REASONS[k] for k in np.asarray(runs.reason)]),
+                invasions=np.asarray(runs.invasions), merges=np.asarray(runs.merges),
+                multiple_equilibria=np.asarray(runs.multiple), no_equilibrium=np.asarray(runs.no_equilibrium),
+                first_two_groups=np.asarray(runs.first_two))
