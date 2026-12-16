@@ -13,46 +13,43 @@ import run_individual_sim as ibs
 
 """
 Oligomorphic stochastic simulation (coop/sim/oss.py; Ito & Dieckmann 2014, Eqs. 8a/9a): a few strains
-at their frequency equilibrium, invaded by one mutant at a time; acceptance max(0, s(y)) / alpha with
-alpha = largest payoff difference (run_individual_sim.payoff_range). Runs until no mutant within
-3 sigma of any strain can invade (finished), or --max-rounds (capped).
+at their frequency equilibrium, invaded by one mutant at a time. A proposed mutant is accepted with
+probability max(0, s(y)) / bound, bound a local upper bound on s (2 x the largest s on a grid within
+5 sigma of the strains); the new population comes from replicator dynamics, polished by a linear solve.
+Proposals are not a time scale: the acceptance rate depends on the bound, which changes during a run.
+The sequence of accepted mutants is what the simulation describes. Runs until no mutant within 3 sigma
+of any strain can invade (finished), or --max-proposals (capped).
 
 Saves per run (leading replicate axis if --replicates > 1):
-  z, f            final strains (max_strains + 1 slots, unused f = 0)
-  rounds, status  rounds used; 1 finished, 2 capped, 3 overflow (more than --max-strains coexisted)
-  n_accepted, n_back_to_one
+  z, f                     final strains (max_strains + 1 slots, unused f = 0)
+  n_proposals, status      proposals drawn (not time); 1 finished, 2 capped, 3 overflow (> --max-strains)
+  n_accepted               accepted invasions
+  n_unsettled              invasions whose replicator dynamics hadn't settled after 10^6 steps
+  n_polish_failed          invasions where the linear solve gave a non-positive frequency (replicator kept)
   n_violations, max_violation_s   removed strains that could still invade, and the largest such s
-  n_solve_failures                 equilibrium solves with non-finite frequencies (mutant rejected)
-  coexist_round, coexist_z, coexist_f   first time two or more strains coexisted (round -1: never)
-  rec_z, rec_f, rec_round, rec_n         snapshots every --record-every rounds (if > 0)
+  n_bound_raises           proposals with s above the bound (bound raised, rest of the batch discarded)
+  max_replicator_steps     most replicator steps any invasion needed
+  n_back_to_one            times the number of strains fell from 2 or more to 1
+  coexist_proposal, coexist_z, coexist_f   first time two or more strains coexisted (-1: never)
+  rec_z, rec_f, rec_proposal, rec_accepted, rec_n   snapshots every --record-every proposals (if > 0)
 """
 
 MUTATION_STD = ibs.MUTATION_STD
 MAX_STRAINS = 8
 CHECK_EVERY = 1000
-MAX_ROUNDS = 10 ** 7
+MAX_PROPOSALS = 10 ** 7
 RECORD_EVERY = 0
 RECORD_REFUSE_GB = 2
 
 
-def payoff_range(payoff, prm, x_max, n=21):
-    # run_individual_sim.payoff_range for any model: largest minus smallest payoff over own and partner
-    # strategies on an n x n grid of [0, x_max]^2
-    v = jnp.linspace(0, x_max, n)
-    traits = jnp.stack(jnp.meshgrid(v, v), axis=-1).reshape(-1, 2)
-    payoffs = jax.vmap(lambda own: payoff(own, traits, prm))(traits)
-    return float(payoffs.max() - payoffs.min())
-
-
 def describe(z, f):
-    live = np.flatnonzero(f > 0)
-    live = live[np.argsort(-f[live])]
-    lean = lambda a, b: "good 1" if a > b else ("good 2" if b > a else "balanced")
-    return "; ".join(f"({z[k, 0]:.4f}, {z[k, 1]:.4f}) f {f[k]:.3f} [{lean(*z[k])}]" for k in live)
+    # the final strains grouped by side (oss.group_strains)
+    return "; ".join(f"{side}: {g['share']:.3f} at ({g['mean'][0]:.4f}, {g['mean'][1]:.4f}) [{g['n']}]"
+                     for side, g in oss.group_strains(z, f).items())
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="oligomorphic stochastic simulation of the two-good game")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="quadratic")
     for opt, text in OPTIONS.items():
         ap.add_argument(f"--{opt.replace('_', '-')}", action="store_true", help=text)
@@ -67,22 +64,23 @@ if __name__ == "__main__":
     ap.add_argument("--replicates", type=int, default=1, help="independent runs in parallel (leading axis if > 1)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-strains", type=int, default=MAX_STRAINS)
-    ap.add_argument("--check-every", type=int, default=CHECK_EVERY, help="rounds between stopping checks")
-    ap.add_argument("--max-rounds", type=int, default=MAX_ROUNDS)
+    ap.add_argument("--check-every", type=int, default=CHECK_EVERY, help="proposals between stopping checks")
+    ap.add_argument("--max-proposals", type=int, default=MAX_PROPOSALS,
+                    help="cap on proposals (not a time scale: see above)")
     ap.add_argument("--record-every", type=int, default=RECORD_EVERY,
-                    help="snapshot of all strains every this many rounds (0: final state only)")
+                    help="snapshot of all strains every this many proposals (0: final state only)")
     ap.add_argument("--out", default="oss.npz")
     args = ap.parse_args()
     if (args.mutation_std <= 0 or args.replicates < 1 or args.max_strains < 1 or args.check_every < 1
-            or args.max_rounds < 1 or args.record_every < 0):
+            or args.max_proposals < 1 or args.record_every < 0):
         raise SystemExit("need --mutation-std > 0, --replicates >= 1, --max-strains >= 1, --check-every >= 1, "
-                         "--max-rounds >= 1, --record-every >= 0")
+                         "--max-proposals >= 1, --record-every >= 0")
     prm = {name: getattr(args, name) for name in model.params}
     x_max = model.settings.get("x_max", ibs.X_MAX)
     if not all(0 <= x <= x_max for x in args.start):
         raise SystemExit(f"--start must be inside [0, {x_max:g}]^2")
     R = args.replicates
-    n_rec = args.max_rounds // args.record_every if args.record_every else 0
+    n_rec = args.max_proposals // args.record_every if args.record_every else 0
     gb = R * n_rec * (args.max_strains + 1) * 3 * 8 / 1e9
     if gb > RECORD_REFUSE_GB:
         raise SystemExit(f"snapshots would take {gb:.1f} GB (limit {RECORD_REFUSE_GB}); use a larger --record-every")
@@ -90,37 +88,38 @@ if __name__ == "__main__":
     print("running on:", jax.devices())
     print("payoff checks:")
     check_payoff(model)
-    if model.name == "quadratic" and model.options.get("flat_benefit") and not model.options.get("flat_cost"):
-        alpha = ibs.payoff_range(prm, x_max)                    # run_individual_sim's own function
-        assert abs(alpha - payoff_range(model.payoff, prm, x_max)) < 1e-9
-    else:
-        alpha = payoff_range(model.payoff, prm, x_max)          # its algorithm, on this model's payoff
-    print(f"model {model.tag}, params {prm}, alpha = {alpha:.6f}, sigma = {args.mutation_std:g}, "
+    print(f"model {model.tag}, params {prm}, sigma = {args.mutation_std:g}, "
           f"start {tuple(args.start)}")
 
     key = jax.random.key(args.seed)
     keys = jnp.stack([key] + [jax.random.fold_in(key, r) for r in range(1, R)])
-    run = oss.make_oss(model.payoff, prm, alpha, args.mutation_std, x_max, args.max_strains,
-                       args.check_every, args.max_rounds, args.record_every)
+    run = oss.make_oss(model.payoff, prm, args.mutation_std, x_max, args.max_strains,
+                       args.check_every, args.max_proposals, args.record_every)
     t = time.time()
     out = jax.jit(jax.vmap(run, in_axes=(0, None)))(keys, jnp.array(args.start, jnp.float64))
     out = {k: np.asarray(v) for k, v in out.items()}
     seconds = time.time() - t
 
     print(f"\n{R} run(s) in {seconds:.1f} s (including compilation)")
-    print(f"{'rep':>3} {'status':>8} {'rounds':>10} {'accepted':>8} {'viol':>4} {'coexist at':>10} {'->1':>3}  final strains")
+    print(f"{'rep':>3} {'status':>8} {'proposals':>11} {'accepted':>8} {'unsettled':>9} {'viol':>4} "
+          f"{'polish!':>7} {'raises':>6} {'->1':>3}  final strains by side: share at mean (x1, x2) [strains]")
     for r in range(R):
-        print(f"{r:>3} {oss.STATUS_NAMES[int(out['status'][r])]:>8} {out['rounds'][r]:>10} "
-              f"{out['n_accepted'][r]:>8} {out['n_violations'][r]:>4} {out['coexist_round'][r]:>10} "
-              f"{out['n_back_to_one'][r]:>3}  {describe(out['z'][r], out['f'][r])}")
+        print(f"{r:>3} {oss.STATUS_NAMES[int(out['status'][r])]:>8} {out['n_proposals'][r]:>11} "
+              f"{out['n_accepted'][r]:>8} {out['n_unsettled'][r]:>9} {out['n_violations'][r]:>4} "
+              f"{out['n_polish_failed'][r]:>7} {out['n_bound_raises'][r]:>6} {out['n_back_to_one'][r]:>3}  "
+              f"{describe(out['z'][r], out['f'][r])}")
+    n = lambda k: int(out[k].sum())
     print(f"capped: {int((out['status'] == oss.CAPPED).sum())}, overflow: {int((out['status'] == oss.OVERFLOW).sum())}, "
-          f"solver violations: {int(out['n_violations'].sum())}"
-          + (f" (largest s {out['max_violation_s'].max():.2e})" if out['n_violations'].sum() else "")
-          + f", solve failures: {int(out['n_solve_failures'].sum())}")
+          f"unsettled invasions: {n('n_unsettled')}, violations: {n('n_violations')}"
+          + (f" (largest s {out['max_violation_s'].max():.2e})" if n('n_violations') else "")
+          + f", failed polishes: {n('n_polish_failed')}, bound raises: {n('n_bound_raises')}, "
+          f"most replicator steps: {int(out['max_replicator_steps'].max())}")
 
     squeeze = (lambda a: a[0]) if R == 1 else (lambda a: a)
-    np.savez(args.out, **{k: squeeze(v) for k, v in out.items()}, alpha=alpha, model=model.tag, **prm,
+    np.savez(args.out, **{k: squeeze(v) for k, v in out.items()}, model=model.tag, **prm,
              x_max=x_max, start=np.array(args.start), mutation_std=args.mutation_std, replicates=R, seed=args.seed,
-             max_strains=args.max_strains, check_every=args.check_every, max_rounds=args.max_rounds,
-             record_every=args.record_every, f_min=oss.F_MIN, s_tol=oss.S_TOL, seconds=seconds)
+             max_strains=args.max_strains, check_every=args.check_every, max_proposals=args.max_proposals,
+             record_every=args.record_every, eps=oss.EPS, f_extinct=oss.F_EXTINCT, g_tol=oss.G_TOL,
+             s_tol=oss.S_TOL, note="n_proposals counts proposals, not time: acceptance is s / bound, "
+             "bound a local, changing upper bound on s", seconds=seconds)
     print(f"saved {args.out}")
