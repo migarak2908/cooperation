@@ -6,8 +6,14 @@ p = (2q + 1)/3, where q = (3p - 1)/2; dotted line at p = 1. A (p, s0) with no ru
 Same style and size as paper/make_outcome_grid.py. Plots the CSV only. Saves oss_start_grid[_double].pdf
 (vector, fonts embedded) and .png next to the CSV.
 
+With --fine (the CSV of run_oss_start_grid.py --fine): drawn like paper/pq_outcomes.py instead, a continuous
+image (colour grid rasterised inside the vector PDF) with s0 on a linear axis from 0 to 1, the same colour
+scale, the colour bar below; 85 mm wide with pq_outcomes.py's fonts. Cells with no runs are left blank.
+Saves oss_start_grid_fine.pdf and .png.
+
 Usage:  python paper/plot_oss_start_grid.py DIR/oss_start_grid.csv
         python paper/plot_oss_start_grid.py DIR/oss_start_grid.csv --width double
+        python paper/plot_oss_start_grid.py DIR/oss_start_grid_fine.csv --fine
 """
 
 import argparse
@@ -15,10 +21,12 @@ import csv
 import os
 
 import matplotlib as mpl
+import numpy as np
 from matplotlib.patches import Rectangle
 
-from run_oss_start_grid import P_VALUES, Q, S0_VALUES
-from style import MM, plt, use_font
+import pq_outcomes
+from run_oss_start_grid import GRIDS, P_VALUES, Q, S0_VALUES
+from style import MM, edges, plt, use_font
 
 # ---------- settings ----------
 WIDTH_MM = {"single": 85, "double": 174}
@@ -36,6 +44,14 @@ MISSING_EDGE = "#b0b0b0"                            # outline of a (p, s0) with 
 P_HALF = (2 * Q + 1) / 3                            # dashed line: q = (3p - 1)/2
 P_ONE = 1.0                                         # dotted line
 DPI_PREVIEW = 300
+
+# --fine: continuous image, sizes and fonts from pq_outcomes.py; the colour bar runs along the bottom
+FINE_WIDTH_MM = 85
+FINE_AXES_MM = 59                                   # side of the square axes
+FINE_MARGIN_MM = dict(left=23, bottom=25, top=4)    # bottom: tick labels, axis label and the colour bar
+FINE_COLOURBAR_MM = dict(below=14, height=2.2)      # the colour bar's top, below the axes; its height
+FINE_P_TICKS = [0.80, 0.85, 0.90, 0.95, 1.00]
+FINE_S0_TICKS = [0, 0.25, 0.5, 0.75, 1]
 
 
 def read(path):
@@ -104,17 +120,69 @@ def figure(pct, out, width):
     print(f"saved {out}.pdf\nsaved {out}.png")
 
 
+def fine_figure(pct, grid, out):
+    fs, lw = pq_outcomes.FONT_SIZE, pq_outcomes.FRAME_WIDTH
+    use_font(**{"font.size": fs, "axes.labelsize": fs, "xtick.labelsize": fs, "ytick.labelsize": fs,
+                "axes.linewidth": lw, "xtick.major.width": lw, "ytick.major.width": lw,
+                "savefig.dpi": pq_outcomes.DPI})
+    p, s0 = np.array(grid.p), np.array(grid.s0)
+    values = np.full((len(s0), len(p)), np.nan)                     # rows s0, columns p; NaN: no runs (blank)
+    for i, v in enumerate(grid.s0):
+        for j, x in enumerate(grid.p):
+            values[i, j] = pct.get((round(x, 6), round(v, 6)), np.nan)
+
+    w, m, a = FINE_WIDTH_MM, FINE_MARGIN_MM, FINE_AXES_MM
+    h = m["bottom"] + a + m["top"]
+    fig = plt.figure(figsize=(w * MM, h * MM))
+    ax = fig.add_axes([m["left"] / w, m["bottom"] / h, a / w, a / h])
+    cmap, norm = mpl.colormaps[CMAP], mpl.colors.Normalize(0, 100)
+    ax.pcolormesh(edges(p), edges(s0), np.ma.masked_invalid(values), cmap=cmap, norm=norm, shading="flat",
+                  rasterized=True, linewidth=0, antialiased=False)
+    ax.axvline(P_HALF, color="black", lw=pq_outcomes.LINE_WIDTH, ls=(0, (4, 2)))
+    ax.axvline(P_ONE, color="black", lw=pq_outcomes.LINE_WIDTH, ls=(0, (1, 1.5)))
+
+    # limits at the first and last grid values, as in pq_outcomes.py (the corner ticks sit on the corners)
+    ax.set_xlim(p[0], p[-1]); ax.set_ylim(s0[0], s0[-1])
+    ax.set_xticks(FINE_P_TICKS, [f"{x:.2f}" for x in FINE_P_TICKS])
+    ax.set_yticks(FINE_S0_TICKS, [S0_LABELS.get(v, f"{v:g}") for v in FINE_S0_TICKS])
+    ax.tick_params(top=False, right=False, direction="out", length=2.5)
+    ax.set_xlabel(r"Benefit interaction, $p$")
+    ax.set_ylabel("Starting allocation")
+
+    cb = FINE_COLOURBAR_MM
+    cax = fig.add_axes([m["left"] / w, (m["bottom"] - cb["below"] - cb["height"]) / h, a / w, cb["height"] / h])
+    bar = fig.colorbar(mpl.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal",
+                       ticks=[0, 25, 50, 75, 100])
+    bar.set_label("Division of labour (% of runs)", labelpad=2)
+    bar.outline.set_linewidth(lw)
+    cax.tick_params(length=2, width=lw, pad=1.5)
+
+    fig.savefig(f"{out}.pdf", dpi=pq_outcomes.DPI)
+    fig.savefig(f"{out}.png", dpi=pq_outcomes.PREVIEW_DPI)
+    plt.close(fig)
+    print(f"figure: {w} x {h:.0f} mm")
+    print(f"saved {out}.pdf\nsaved {out}.png")
+
+
 def main():
     ap = argparse.ArgumentParser(description="OSS start-grid figure from run_oss_start_grid.py's CSV")
     ap.add_argument("csv", help="oss_start_grid.csv")
     ap.add_argument("--width", choices=list(WIDTH_MM), default="single", help="single: 85 mm, double: 174 mm")
+    ap.add_argument("--fine", action="store_true", help="the fine grid's CSV, drawn as a continuous image")
     args = ap.parse_args()
 
     pct = read(args.csv)
+    folder = os.path.dirname(os.path.abspath(args.csv))
+    if args.fine:
+        grid = GRIDS["fine"]
+        n_cells = len(grid.p) * len(grid.s0)
+        print(f"{len(pct)} cells with runs, {n_cells - len(pct)} without (left blank)")
+        print(f"dashed line at p = (2q + 1)/3 = {P_HALF:.4f}; dotted line at p = {P_ONE:g}")
+        fine_figure(pct, grid, os.path.join(folder, grid.name))
+        return
     missing = [(p, s0) for s0 in S0_VALUES for p in P_VALUES if (round(p, 6), round(s0, 6)) not in pct]
     print(f"{len(pct)} cells with runs, {len(missing)} without (drawn as outlines)")
     print(f"dashed line at p = (2q + 1)/3 = {P_HALF:.4f}; dotted line at p = {P_ONE:g}")
-    folder = os.path.dirname(os.path.abspath(args.csv))
     figure(pct, os.path.join(folder, "oss_start_grid" + ("_double" if args.width == "double" else "")), args.width)
 
 

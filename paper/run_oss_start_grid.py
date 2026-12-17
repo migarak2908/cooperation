@@ -10,8 +10,12 @@ OUT_DIR/oss_start_grid.csv, one row per (p, s0) with the counts, and OUT_DIR/oss
 Replicate r of (p, s0) has random key fold_in(fold_in(seed, cell), r), cell being its place in the full grid,
 so a cell's runs are the same whichever cells run with it.
 
+With --fine: p from 0.80 to 1.00 in steps of 0.002 and s0 from 0 to 1 in steps of 0.02, 10 replicates, no
+p = 1.05 control (51,510 runs); files oss_start_grid_fine.* instead, so both grids can share a folder.
+
 Usage:  python paper/run_oss_start_grid.py --out-dir DIR
         python paper/run_oss_start_grid.py --out-dir DIR --p 0.85 0.9 --s0 0 0.05 --replicates 10   (test)
+        python paper/run_oss_start_grid.py --out-dir DIR --fine
 """
 
 import argparse
@@ -20,6 +24,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import dataclass
 
 import jax
 
@@ -41,6 +46,20 @@ SIGMA = 0.005
 SEED = 0
 BATCH = 4000                                        # runs per batch (about 3 GB of GPU memory in float64)
 DOL = ("division of labour", "division of labour + generalists")
+
+
+@dataclass(frozen=True)
+class Grid:
+    name: str                  # file prefix
+    p: list
+    s0: list
+    replicates: int
+    digits: int                # decimals of p in the caption and printout
+
+
+GRIDS = {"coarse": Grid("oss_start_grid", P_VALUES, S0_VALUES, REPLICATES, 2),
+         "fine": Grid("oss_start_grid_fine", [round(0.80 + 0.002 * i, 3) for i in range(101)],
+                      [round(0.02 * i, 2) for i in range(51)], 10, 3)}
 
 
 def start(s0):
@@ -71,8 +90,8 @@ def done_cells(rows, R):
     return {c for c, n in cells.items() if n >= R}
 
 
-def check_settings(folder, settings):
-    path = os.path.join(folder, "oss_start_grid_settings.json")
+def check_settings(folder, grid, settings):
+    path = os.path.join(folder, f"{grid.name}_settings.json")
     if os.path.exists(path):
         with open(path) as fh:
             saved = json.load(fh)
@@ -83,13 +102,13 @@ def check_settings(folder, settings):
             json.dump(settings, fh)
 
 
-def write_csv(rows, path, R):
+def write_csv(rows, path, grid, R):
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["p", "s0", "runs", "division_of_labour_all", "division_of_labour", "division_of_labour_generalists",
                     "one_good", "other", "capped"])
-        for p in P_VALUES:
-            for s0 in S0_VALUES:
+        for p in grid.p:
+            for s0 in grid.s0:
                 m = (np.abs(rows["p"] - p) < 1e-9) & (np.abs(rows["s0"] - s0) < 1e-9)
                 if m.sum() < R:
                     continue
@@ -100,12 +119,13 @@ def write_csv(rows, path, R):
                             int((rows["reason"][m] == "capped").sum())])
 
 
-def write_caption(path, s, R, n_runs):
+def write_caption(path, grid, s, R):
+    n_runs = len(grid.p) * len(grid.s0) * R
     with open(path, "w") as fh:
         fh.write(f"OSS (coop/sim/oss.py), quadratic model with flat benefit, b1' = {B1}, b2' = {B2}, q = {Q}; "
                  f"x* = {X_STAR:.4f}.\n"
                  f"Each run starts as one strain at (x*(1 + s0), x*(1 - s0)), total 2x* = {2 * X_STAR:.4f}.\n"
-                 f"p = {', '.join(f'{p:.2f}' for p in P_VALUES)}; s0 = {', '.join(f'{v:g}' for v in S0_VALUES)}.\n"
+                 + p_and_s0(grid) +
                  f"{R} replicates per (p, s0) ({n_runs} runs). Mutation sd {s.sigma} in each good, investments in "
                  f"[0, {s.z_max}]; {s.n_proposals} candidate mutants per invasion; at most {s.max_strains} strains; "
                  f"invasion fitness at or below {s.s_min:g} counts as 0; at most {s.max_invasions} invasions; "
@@ -116,12 +136,21 @@ def write_caption(path, s, R, n_runs):
                  f"generalists'.\n")
 
 
-def run_batch(cells, R, saved, path, model, s, t0):
+def p_and_s0(grid):
+    if grid.name == "oss_start_grid":
+        return (f"p = {', '.join(f'{p:.2f}' for p in grid.p)}; "
+                f"s0 = {', '.join(f'{v:g}' for v in grid.s0)}.\n")
+    return (f"p from {grid.p[0]:g} to {grid.p[-1]:g} in steps of {grid.p[1] - grid.p[0]:.3g} ({len(grid.p)} values); "
+            f"s0 from {grid.s0[0]:g} to {grid.s0[-1]:g} in steps of {grid.s0[1] - grid.s0[0]:.3g} "
+            f"({len(grid.s0)} values).\n")
+
+
+def run_batch(cells, grid, R, saved, path, model, s, t0):
     """Runs R replicates of each (p, s0) in cells, saving after every chunk; returns the saved rows."""
     p_run = np.repeat([c[0] for c in cells], R)
     s0_run = np.repeat([c[1] for c in cells], R)
     rep = np.tile(np.arange(R), len(cells))
-    cell_id = np.repeat([P_VALUES.index(p) * len(S0_VALUES) + S0_VALUES.index(v) for p, v in cells], R)
+    cell_id = np.repeat([grid.p.index(p) * len(grid.s0) + grid.s0.index(v) for p, v in cells], R)
     root = jax.random.key(SEED)
     keys = jax.vmap(lambda c, r: jax.random.fold_in(jax.random.fold_in(root, c), r))(cell_id, rep)
     starts = np.array([start(v) for v in s0_run])
@@ -146,19 +175,23 @@ def run_batch(cells, R, saved, path, model, s, t0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--p", type=float, nargs="+", default=P_VALUES)
-    ap.add_argument("--s0", type=float, nargs="+", default=S0_VALUES)
-    ap.add_argument("--replicates", type=int, default=REPLICATES)
+    ap.add_argument("--fine", action="store_true", help="the fine grid (see above)")
+    ap.add_argument("--p", type=float, nargs="+", help="columns to run (default all)")
+    ap.add_argument("--s0", type=float, nargs="+", help="rows to run (default all)")
+    ap.add_argument("--replicates", type=int, help="default 100, with --fine 10")
     ap.add_argument("--batch", type=int, default=BATCH,
                     help=f"runs advanced together, rounded down to whole cells (default {BATCH}; lower it if memory runs out)")
     args = ap.parse_args()
-    ps, s0s, R = pick(args.p, P_VALUES, "--p"), pick(args.s0, S0_VALUES, "--s0"), args.replicates
+    grid = GRIDS["fine" if args.fine else "coarse"]
+    ps = pick(args.p, grid.p, "--p") if args.p else grid.p
+    s0s = pick(args.s0, grid.s0, "--s0") if args.s0 else grid.s0
+    R = args.replicates or grid.replicates
 
     os.makedirs(args.out_dir, exist_ok=True)
     model = make_model("quadratic", flat_benefit=True)
     s = oss.Settings(sigma=SIGMA, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
-    check_settings(args.out_dir, dict(q=Q, b1=B1, b2=B2, replicates=R, sigma=SIGMA, seed=SEED))
-    path = os.path.join(args.out_dir, "oss_start_grid.npz")
+    check_settings(args.out_dir, grid, dict(q=Q, b1=B1, b2=B2, replicates=R, sigma=SIGMA, seed=SEED))
+    path = os.path.join(args.out_dir, f"{grid.name}.npz")
     saved = load(path)
     done = done_cells(saved, R)
     cells = [(p, s0) for p in ps for s0 in s0s if (p, s0) not in done]
@@ -172,20 +205,20 @@ def main():
     per_batch = max(1, args.batch // R)
     t0 = time.time()
     for k in range(0, len(cells), per_batch):
-        saved = run_batch(cells[k:k + per_batch], R, saved, path, model, s, t0)
+        saved = run_batch(cells[k:k + per_batch], grid, R, saved, path, model, s, t0)
         print(f"batch {k // per_batch + 1}/{-(-len(cells) // per_batch)} done; {time.time() - t0:.0f} s so far",
               flush=True)
 
     rows = load(path)
-    write_csv(rows, os.path.join(args.out_dir, "oss_start_grid.csv"), R)
-    write_caption(os.path.join(args.out_dir, "oss_start_grid_caption.txt"), s, R, len(P_VALUES) * len(S0_VALUES) * R)
+    write_csv(rows, os.path.join(args.out_dir, f"{grid.name}.csv"), grid, R)
+    write_caption(os.path.join(args.out_dir, f"{grid.name}_caption.txt"), grid, s, R)
     print("\n    p     s0  runs  DoL(all)  DoL  DoL+gen  one good  other  capped")
-    with open(os.path.join(args.out_dir, "oss_start_grid.csv")) as fh:
+    with open(os.path.join(args.out_dir, f"{grid.name}.csv")) as fh:
         for r in csv.DictReader(fh):
-            print(f"  {float(r['p']):.2f}  {float(r['s0']):5g}  {r['runs']:>4}  {r['division_of_labour_all']:>8}  "
+            print(f"  {float(r['p']):.{grid.digits}f}  {float(r['s0']):5g}  {r['runs']:>4}  {r['division_of_labour_all']:>8}  "
                   f"{r['division_of_labour']:>3}  {r['division_of_labour_generalists']:>7}  {r['one_good']:>8}  "
                   f"{r['other']:>5}  {r['capped']:>6}")
-    print(f"saved {path}, oss_start_grid.csv and oss_start_grid_caption.txt in {args.out_dir}")
+    print(f"saved {path}, {grid.name}.csv and {grid.name}_caption.txt in {args.out_dir}")
 
 
 if __name__ == "__main__":
