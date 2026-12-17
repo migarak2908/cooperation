@@ -1,7 +1,8 @@
 """OSS runs (coop/sim/oss.py) over the benefit interaction p and the starting allocation s0 = (x1 - x2)/(x1 + x2),
 at q = 0.8 where the balanced allocation is not convergence stable (q < p). Same b1', b2', flat benefit and
 starting total 2x* as the individual-based outcome grid (paper/run_outcome_grid.py): every run starts as one
-strain at (x*(1 + s0), x*(1 - s0)). float64, REPLICATES runs per (p, s0), all advanced together as one batch.
+strain at (x*(1 + s0), x*(1 - s0)). float64, REPLICATES runs per (p, s0), advanced together in batches of
+whole cells (--batch runs at most; 17,600 at once needs about 14 GB of GPU memory).
 
 Saves OUT_DIR/oss_start_grid.npz (one row per finished run: p, s0, replicate, label, reason, invasions) after
 every chunk of invasions; a (p, s0) whose replicates have all stopped is skipped on a rerun. At the end writes
@@ -38,6 +39,7 @@ S0_VALUES = [0, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1]
 REPLICATES = 100
 SIGMA = 0.005
 SEED = 0
+BATCH = 4000                                        # runs per batch (about 3 GB of GPU memory in float64)
 DOL = ("division of labour", "division of labour + generalists")
 
 
@@ -114,12 +116,41 @@ def write_caption(path, s, R, n_runs):
                  f"generalists'.\n")
 
 
+def run_batch(cells, R, saved, path, model, s, t0):
+    """Runs R replicates of each (p, s0) in cells, saving after every chunk; returns the saved rows."""
+    p_run = np.repeat([c[0] for c in cells], R)
+    s0_run = np.repeat([c[1] for c in cells], R)
+    rep = np.tile(np.arange(R), len(cells))
+    cell_id = np.repeat([P_VALUES.index(p) * len(S0_VALUES) + S0_VALUES.index(v) for p, v in cells], R)
+    root = jax.random.key(SEED)
+    keys = jax.vmap(lambda c, r: jax.random.fold_in(jax.random.fold_in(root, c), r))(cell_id, rep)
+    starts = np.array([start(v) for v in s0_run])
+    prm = dict(b1=np.full(len(rep), B1), b2=np.full(len(rep), B2), p=p_run, q=np.full(len(rep), Q))
+    rows = saved
+
+    def save(out):
+        nonlocal rows
+        fin = out["reason"] != "running"
+        new = dict(p=p_run[fin], s0=s0_run[fin], replicate=rep[fin], label=out["label"][fin],
+                   reason=out["reason"][fin], invasions=out["invasions"][fin])
+        rows = {k: np.concatenate([saved[k], new[k]]) for k in new}
+        part = path.removesuffix(".npz") + ".part.npz"
+        np.savez(part, **rows)
+        os.replace(part, path)
+        print(f"  {time.time() - t0:6.0f} s: {int(fin.sum())} of {len(fin)} runs in this batch finished", flush=True)
+
+    oss.simulate(model.payoff, prm, starts, keys, s, on_chunk=save)
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--p", type=float, nargs="+", default=P_VALUES)
     ap.add_argument("--s0", type=float, nargs="+", default=S0_VALUES)
     ap.add_argument("--replicates", type=int, default=REPLICATES)
+    ap.add_argument("--batch", type=int, default=BATCH,
+                    help=f"runs advanced together, rounded down to whole cells (default {BATCH}; lower it if memory runs out)")
     args = ap.parse_args()
     ps, s0s, R = pick(args.p, P_VALUES, "--p"), pick(args.s0, S0_VALUES, "--s0"), args.replicates
 
@@ -135,32 +166,15 @@ def main():
     print(f"q = {Q}, b1' = {B1}, b2' = {B2}, x* = {X_STAR:.4f}; {len(ps) * len(s0s)} cells, {len(done & set((p, v) for p in ps for v in s0s))} "
           f"already done, {len(cells)} to run x {R} replicates = {len(cells) * R} runs")
 
-    if cells:
-        # earlier rows of the cells about to run are dropped (they rerun in full, with the same keys)
-        rerun = np.array([(float(p), float(v)) in set(cells) for p, v in zip(saved["p"], saved["s0"])], bool)
-        saved = {k: v[~rerun] for k, v in saved.items()}
-        p_run = np.repeat([c[0] for c in cells], R)
-        s0_run = np.repeat([c[1] for c in cells], R)
-        rep = np.tile(np.arange(R), len(cells))
-        cell_id = np.repeat([P_VALUES.index(p) * len(S0_VALUES) + S0_VALUES.index(v) for p, v in cells], R)
-        root = jax.random.key(SEED)
-        keys = jax.vmap(lambda c, r: jax.random.fold_in(jax.random.fold_in(root, c), r))(cell_id, rep)
-        starts = np.array([start(v) for v in s0_run])
-        prm = dict(b1=np.full(len(rep), B1), b2=np.full(len(rep), B2), p=p_run, q=np.full(len(rep), Q))
-
-        def save(out):
-            fin = out["reason"] != "running"
-            rows = dict(p=p_run[fin], s0=s0_run[fin], replicate=rep[fin], label=out["label"][fin],
-                        reason=out["reason"][fin], invasions=out["invasions"][fin])
-            rows = {k: np.concatenate([saved[k], rows[k]]) for k in rows}
-            part = path.removesuffix(".npz") + ".part.npz"
-            np.savez(part, **rows)
-            os.replace(part, path)
-            print(f"  {time.time() - t0:6.0f} s: {int(fin.sum())} of {len(fin)} runs finished", flush=True)
-
-        t0 = time.time()
-        oss.simulate(model.payoff, prm, starts, keys, s, on_chunk=save)
-        print(f"run time {time.time() - t0:.1f} s")
+    # earlier rows of the cells about to run are dropped (they rerun in full, with the same keys)
+    rerun = np.array([(float(p), float(v)) in set(cells) for p, v in zip(saved["p"], saved["s0"])], bool)
+    saved = {k: v[~rerun] for k, v in saved.items()}
+    per_batch = max(1, args.batch // R)
+    t0 = time.time()
+    for k in range(0, len(cells), per_batch):
+        saved = run_batch(cells[k:k + per_batch], R, saved, path, model, s, t0)
+        print(f"batch {k // per_batch + 1}/{-(-len(cells) // per_batch)} done; {time.time() - t0:.0f} s so far",
+              flush=True)
 
     rows = load(path)
     write_csv(rows, os.path.join(args.out_dir, "oss_start_grid.csv"), R)
