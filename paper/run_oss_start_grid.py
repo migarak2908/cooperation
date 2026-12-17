@@ -16,6 +16,7 @@ p = 1.05 control (51,510 runs); files oss_start_grid_fine.* instead, so both gri
 Usage:  python paper/run_oss_start_grid.py --out-dir DIR
         python paper/run_oss_start_grid.py --out-dir DIR --p 0.85 0.9 --s0 0 0.05 --replicates 10   (test)
         python paper/run_oss_start_grid.py --out-dir DIR --fine
+        python paper/run_oss_start_grid.py --out-dir DIR2 --fine --mutation-std 0.01 --p 0.84 0.842 --s0 0 0.02
 """
 
 import argparse
@@ -179,6 +180,8 @@ def main():
     ap.add_argument("--p", type=float, nargs="+", help="columns to run (default all)")
     ap.add_argument("--s0", type=float, nargs="+", help="rows to run (default all)")
     ap.add_argument("--replicates", type=int, help="default 100, with --fine 10")
+    ap.add_argument("--mutation-std", type=float, default=SIGMA,
+                    help=f"mutation sd in each good (default {SIGMA}); a different value needs its own --out-dir")
     ap.add_argument("--batch", type=int, default=BATCH,
                     help=f"runs advanced together, rounded down to whole cells (default {BATCH}; lower it if memory runs out)")
     args = ap.parse_args()
@@ -189,8 +192,8 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     model = make_model("quadratic", flat_benefit=True)
-    s = oss.Settings(sigma=SIGMA, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
-    check_settings(args.out_dir, grid, dict(q=Q, b1=B1, b2=B2, replicates=R, sigma=SIGMA, seed=SEED))
+    s = oss.Settings(sigma=args.mutation_std, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
+    check_settings(args.out_dir, grid, dict(q=Q, b1=B1, b2=B2, replicates=R, sigma=args.mutation_std, seed=SEED))
     path = os.path.join(args.out_dir, f"{grid.name}.npz")
     saved = load(path)
     done = done_cells(saved, R)

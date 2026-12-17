@@ -14,6 +14,8 @@ Saves oss_start_grid_fine.pdf and .png.
 Usage:  python paper/plot_oss_start_grid.py DIR/oss_start_grid.csv
         python paper/plot_oss_start_grid.py DIR/oss_start_grid.csv --width double
         python paper/plot_oss_start_grid.py DIR/oss_start_grid_fine.csv --fine
+        python paper/plot_oss_start_grid.py DIR/oss_start_grid_fine.csv --fine --p-range 0.84 0.92 --s0-range 0 0.1
+                (zoomed in on part of the grid: saves oss_start_grid_fine_p0.84-0.92_s0-0.1.pdf/.png)
 """
 
 import argparse
@@ -120,15 +122,19 @@ def figure(pct, out, width):
     print(f"saved {out}.pdf\nsaved {out}.png")
 
 
-def fine_figure(pct, grid, out):
+def fine_figure(pct, grid, out, p_range=None, s0_range=None):
     fs, lw = pq_outcomes.FONT_SIZE, pq_outcomes.FRAME_WIDTH
     use_font(**{"font.size": fs, "axes.labelsize": fs, "xtick.labelsize": fs, "ytick.labelsize": fs,
                 "axes.linewidth": lw, "xtick.major.width": lw, "ytick.major.width": lw,
                 "savefig.dpi": pq_outcomes.DPI})
-    p, s0 = np.array(grid.p), np.array(grid.s0)
+    inside = lambda v, r: r is None or r[0] - 1e-9 <= v <= r[1] + 1e-9
+    p = np.array([x for x in grid.p if inside(x, p_range)])
+    s0 = np.array([v for v in grid.s0 if inside(v, s0_range)])
+    if len(p) < 2 or len(s0) < 2:
+        raise SystemExit("--p-range / --s0-range: need at least two grid values along each axis")
     values = np.full((len(s0), len(p)), np.nan)                     # rows s0, columns p; NaN: no runs (blank)
-    for i, v in enumerate(grid.s0):
-        for j, x in enumerate(grid.p):
+    for i, v in enumerate(s0):
+        for j, x in enumerate(p):
             values[i, j] = pct.get((round(x, 6), round(v, 6)), np.nan)
 
     w, m, a = FINE_WIDTH_MM, FINE_MARGIN_MM, FINE_AXES_MM
@@ -143,8 +149,13 @@ def fine_figure(pct, grid, out):
 
     # limits at the first and last grid values, as in pq_outcomes.py (the corner ticks sit on the corners)
     ax.set_xlim(p[0], p[-1]); ax.set_ylim(s0[0], s0[-1])
-    ax.set_xticks(FINE_P_TICKS, [f"{x:.2f}" for x in FINE_P_TICKS])
-    ax.set_yticks(FINE_S0_TICKS, [S0_LABELS.get(v, f"{v:g}") for v in FINE_S0_TICKS])
+    if p_range is None:
+        ax.set_xticks(FINE_P_TICKS, [f"{x:.2f}" for x in FINE_P_TICKS])
+    if s0_range is None:
+        ax.set_yticks(FINE_S0_TICKS, [S0_LABELS.get(v, f"{v:g}") for v in FINE_S0_TICKS])
+    else:                                            # automatic ticks; 0 and 1 keep their names
+        ticks = [t for t in ax.get_yticks() if s0[0] - 1e-9 <= t <= s0[-1] + 1e-9]
+        ax.set_yticks(ticks, [S0_LABELS.get(round(t, 9), f"{t:g}") for t in ticks])
     ax.tick_params(top=False, right=False, direction="out", length=2.5)
     ax.set_xlabel(r"Benefit interaction, $p$")
     ax.set_ylabel("Starting allocation")
@@ -169,6 +180,8 @@ def main():
     ap.add_argument("csv", help="oss_start_grid.csv")
     ap.add_argument("--width", choices=list(WIDTH_MM), default="single", help="single: 85 mm, double: 174 mm")
     ap.add_argument("--fine", action="store_true", help="the fine grid's CSV, drawn as a continuous image")
+    ap.add_argument("--p-range", type=float, nargs=2, metavar=("LO", "HI"), help="--fine: show only these p")
+    ap.add_argument("--s0-range", type=float, nargs=2, metavar=("LO", "HI"), help="--fine: show only these s0")
     args = ap.parse_args()
 
     pct = read(args.csv)
@@ -178,7 +191,12 @@ def main():
         n_cells = len(grid.p) * len(grid.s0)
         print(f"{len(pct)} cells with runs, {n_cells - len(pct)} without (left blank)")
         print(f"dashed line at p = (2q + 1)/3 = {P_HALF:.4f}; dotted line at p = {P_ONE:g}")
-        fine_figure(pct, grid, os.path.join(folder, grid.name))
+        name = grid.name
+        if args.p_range or args.s0_range:
+            p_lo, p_hi = args.p_range or (grid.p[0], grid.p[-1])
+            s_lo, s_hi = args.s0_range or (grid.s0[0], grid.s0[-1])
+            name += f"_p{p_lo:g}-{p_hi:g}_s{s_lo:g}-{s_hi:g}"
+        fine_figure(pct, grid, os.path.join(folder, name), args.p_range, args.s0_range)
         return
     missing = [(p, s0) for s0 in S0_VALUES for p in P_VALUES if (round(p, 6), round(s0, 6)) not in pct]
     print(f"{len(pct)} cells with runs, {len(missing)} without (drawn as outlines)")
