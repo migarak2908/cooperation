@@ -1,7 +1,7 @@
 """Journal figure: one panel of an OSS sweep (DIR/oss.npz from run_oss_sweep.py), every grid cell coloured
 by the OSS outcome label (coop.sim.oss.classify). With several replicates a cell shows its most common label
 (ties: the first in LABELS); the number of cells whose replicates disagree is printed, and --replicate K
-plots one replicate. Same size and style as paper/pq_outcomes.py, with the lines q = p and q = (p + 1)/2 on
+plots one replicate. Same size and style as paper/pq_outcomes.py, with the lines q = p, q = (p + 1)/2 and q = (3p - 1)/2 on
 a (p, q) grid; the legend sits below the axes. Plots saved data only. Saves oss_outcomes_<panel>[_rK].pdf
 and .png next to the results file.
 
@@ -36,6 +36,10 @@ LABELS = {"generalists": "#7fb3a6",
           "other": "#d4d4d4"}
 MARGIN_MM = dict(left=13, bottom=24, top=4)         # the legend goes in the bottom margin
 LEGEND_COLUMNS = 2
+# extra line q = (3p - 1)/2, dash-dot, with its label (p where it sits, offset below the line in q, text)
+EXTRA_LINE = lambda p: (3 * p - 1) / 2
+EXTRA_STYLE = dict(color="black", lw=LINE_WIDTH, ls=(0, (5, 1.5, 1, 1.5)))
+EXTRA_LABEL = (1.085, 0.035, "$q = (3p-1)/2$", EXTRA_LINE)
 AXIS_LABELS = {"p": r"Benefit interaction, $p$", "q": r"Cost interaction, $q$", "b1": r"$b'_1$", "b2": r"$b'_2$"}
 
 
@@ -64,9 +68,10 @@ def figure(cat, x, y, names_xy, filename):
         line = np.linspace(x[0], x[-1], 200)
         ax.plot(line, line, color="black", lw=LINE_WIDTH, ls=(0, (4, 2)))
         ax.plot(line, (line + 1) / 2, color="black", lw=LINE_WIDTH)
+        ax.plot(line, EXTRA_LINE(line), **EXTRA_STYLE)
         if (x[0], x[-1], y[0], y[-1]) == (TICKS[0], TICKS[-1], TICKS[0], TICKS[-1]):   # pq_outcomes.py's grid
             ax.set_xticks(TICKS); ax.set_yticks(TICKS)
-            for p0, dq, text, f in LINE_LABELS:                # placed for that grid
+            for p0, dq, text, f in LINE_LABELS + [EXTRA_LABEL]:                # placed for that grid
                 slope = (f(p0 + 1e-3) - f(p0)) / 1e-3
                 ax.text(p0, f(p0) + dq, text, fontsize=FONT_SIZE, ha="center", va="top",
                         rotation=np.degrees(np.arctan(slope)), rotation_mode="anchor")
