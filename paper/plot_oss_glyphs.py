@@ -1,7 +1,8 @@
 """Paper figure (Section 3.3): the OSS outcomes on the (theta, b2') grid of paper/run_oss_glyphs.py, for one
 start. Each grid point gets a small rectangle split left to right by the share of its runs ending in each
-label, in the order and colours of LABELS in paper/oss_outcomes.py. Grey guide lines mark the allocation
-boundaries (theta = 180 + arctan(1/2), 225) and the total-investment boundaries (b2' = 0.5, 1); a strip
+label, in the order and colours of LABELS in paper/oss_outcomes.py. theta runs from 45 to 405 degrees
+(a full circle, both ends on q = p). Grey guide lines mark the inner allocation boundaries (theta = 206.57,
+225, 386.57) and the total-investment boundaries (b2' = 0.5, 1); a strip
 above shows the allocation stability type of each theta interval, a strip to the right the total-investment
 type of each b2' interval. Below: a key for the strips, then a key for the outcomes that occur.
 Plots saved data only. Saves oss_glyphs_s{s0}.pdf and .png next to the CSV.
@@ -18,12 +19,12 @@ from matplotlib.patches import Rectangle
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from oss_outcomes import LABELS
-from run_oss_glyphs import B2_INTERVALS, THETA_HALF, THETA_INTERVALS, centres
+from run_oss_glyphs import B2_INTERVALS, THETA_HALF, THETA_HALF_2, THETA_INTERVALS
 from style import MM, journal, plt
 
 # ---------- settings ----------
-WIDTH_MM = 85
-AXES_MM = dict(left=11, width=61, height=48)        # main axes: left edge, width, height
+WIDTH_MM = 174                                      # double column
+AXES_MM = dict(left=11, width=150, height=62)       # main axes: left edge, width, height
 STRIP_MM = 2.8                                      # thickness of the top and right strips
 TOP_MM = 4                                          # above the top strip ("Allocation")
 BELOW_MM = 9                                        # below the main axes: tick labels and axis label
@@ -38,10 +39,13 @@ GLYPH_EDGE = dict(edgecolor="#333333", lw=0.4)
 GUIDE = dict(color="#a6a6a6", lw=0.5, zorder=0)
 STABILITY = {1: ("#E3DDEF", "Convergence stable, evolutionarily stable"),
              2: ("#F5E1B0", "Convergence stable, not evolutionarily stable"),
-             3: ("#E4E4E4", "Neither convergence nor evolutionarily stable")}
-ALLOCATION_TYPES = [(180, THETA_HALF, 1), (THETA_HALF, 225, 2), (225, 270, 3)]   # (theta lo, hi, type)
+             3: ("#E4E4E4", "Neither convergence nor evolutionarily stable"),
+             4: ("#CFE3F2", "Not convergence stable, evolutionarily stable")}
+ALLOCATION_TYPES = [(45, THETA_HALF, 1), (THETA_HALF, 225, 2), (225, THETA_HALF_2, 3),
+                    (THETA_HALF_2, 405, 4)]                                     # (theta lo, hi, type)
+THETA_TICKS = {45: "45", 135: "135", 225: "225", 315: "315", 405: "45"}         # the axis is a circle
 TOTAL_TYPES = [(1, 1.6, 1), (0.5, 1, 2), (0, 0.5, 3)]                           # (b2' lo, hi, type)
-OUTCOME_COLUMNS = 2
+OUTCOME_COLUMNS = 3
 
 
 def read(path):
@@ -54,9 +58,9 @@ def read(path):
     return points
 
 
-def spacing(values):
-    v = sorted(values)
-    return min(b - a for a, b in zip(v, v[1:]))
+def spacing(intervals):
+    """Point spacing in the narrowest interval."""
+    return min((hi - lo) / n for lo, hi, n in intervals)
 
 
 def figure(points, used, out):
@@ -76,8 +80,8 @@ def figure(points, used, out):
     right = fig.add_axes(box(a["left"] + a["width"], bottom, STRIP_MM, a["height"]), sharey=ax)
 
     # glyphs: one rectangle per point, split by the share of each label (LABELS order)
-    gw = GLYPH_WIDTH * spacing(centres(THETA_INTERVALS))
-    gh = GLYPH_HEIGHT * spacing(centres(B2_INTERVALS))
+    gw = GLYPH_WIDTH * spacing(THETA_INTERVALS)
+    gh = GLYPH_HEIGHT * spacing(B2_INTERVALS)
     for (theta, b2), counts in points.items():
         total, x = sum(counts.values()), theta - gw / 2
         for label, colour in LABELS.items():
@@ -86,12 +90,12 @@ def figure(points, used, out):
                 ax.add_patch(Rectangle((x, b2 - gh / 2), dx, gh, facecolor=colour, edgecolor="none"))
                 x += dx
         ax.add_patch(Rectangle((theta - gw / 2, b2 - gh / 2), gw, gh, facecolor="none", **GLYPH_EDGE))
-    for t in (THETA_HALF, 225):
+    for t in (THETA_HALF, 225, THETA_HALF_2):
         ax.axvline(t, **GUIDE)
     for b in (0.5, 1):
         ax.axhline(b, **GUIDE)
-    ax.set_xlim(180, 270); ax.set_ylim(0, 1.6)
-    ax.set_xticks([180, 210, 240, 270])
+    ax.set_xlim(45, 405); ax.set_ylim(0, 1.6)
+    ax.set_xticks(list(THETA_TICKS), list(THETA_TICKS.values()))
     ax.set_xlabel(r"Angle around $p = q = 1$, $\theta$ (degrees)")
     ax.set_ylabel(r"$b'_2$")
 

@@ -2,10 +2,11 @@
 
 Points sit at angle theta around p = q = 1 and at b2':
     p = 1 + R cos(theta),  q = 1 + R sin(theta),  b1' = 1 + 2 X_STAR (2 b2' - 1)
-so the balanced singular point x* = (b1' - 1)/(4 b2' - 2) is X_STAR at every point. theta runs over
-[180, 270] degrees (p, q <= 1). The allocation boundaries theta = 180 + arctan(1/2) (q = (p + 1)/2) and 225
-(q = p), and the total-investment boundaries b2' = 0.5 and 1, split the grid into intervals; points sit
-evenly inside each interval, at lo + (i + 0.5)(hi - lo)/n, so none is on a boundary.
+so the balanced singular point x* = (b1' - 1)/(4 b2' - 2) is X_STAR at every point. theta covers the full
+circle from 45 to 405 degrees, both ends on the line q = p (p > 1). The allocation boundaries theta = 206.57
+(q = (p + 1)/2), 225 (q = p) and 386.57 (q = (p + 1)/2 again), and the total-investment boundaries b2' = 0.5
+and 1, split the grid into intervals; points sit evenly inside each interval, at lo + (i + 0.5)(hi - lo)/n,
+so none is on a boundary.
 
 Quadratic model with flat benefit, float64, REPLICATES runs per point, each starting as one strain at
 (X_STAR (1 + s0), X_STAR (1 - s0)); s0 = 0 (balanced) and s0 = 0.5 are separate grids (--s0). Runs go in
@@ -37,8 +38,10 @@ from coop.sim.models import make_model
 # ---------- settings ----------
 R = 0.2                                             # distance of every point from p = q = 1
 X_STAR = 0.1305                                     # balanced singular point, the same at every point
-THETA_HALF = 180 + math.degrees(math.atan(0.5))     # 206.57: q = (p + 1)/2
-THETA_INTERVALS = [(180, THETA_HALF, 3), (THETA_HALF, 225, 2), (225, 270, 8)]   # (lo, hi, columns)
+THETA_HALF = 180 + math.degrees(math.atan(0.5))     # 206.57: q = (p + 1)/2 ...
+THETA_HALF_2 = THETA_HALF + 180                     # ... and 386.57 (26.57 + 360)
+THETA_INTERVALS = [(45, THETA_HALF, 18), (THETA_HALF, 225, 2), (225, THETA_HALF_2, 18),
+                   (THETA_HALF_2, 405, 2)]                                     # (lo, hi, columns)
 B2_INTERVALS = [(0, 0.5, 3), (0.5, 1, 3), (1, 1.6, 4)]                         # (lo, hi, rows)
 S0_VALUES = [0, 0.5]
 REPLICATES = 50
@@ -93,7 +96,7 @@ def save(rows, path):
 def write_caption(path, s0, s):
     with open(path, "w") as fh:
         fh.write(f"OSS (coop/sim/oss.py), quadratic model with flat benefit. Points at angle theta around "
-                 f"p = q = 1: p = 1 + {R} cos(theta), q = 1 + {R} sin(theta), theta from 180 to 270 degrees; "
+                 f"p = q = 1: p = 1 + {R} cos(theta), q = 1 + {R} sin(theta), theta from 45 to 405 degrees; "
                  f"b1' = 1 + 2 x* (2 b2' - 1) with x* = {X_STAR}, so the balanced singular point is x* at every "
                  f"point.\n"
                  f"Columns: {', '.join(f'{n} evenly inside [{lo:.2f}, {hi:.2f}]' for lo, hi, n in THETA_INTERVALS)} "
