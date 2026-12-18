@@ -11,7 +11,8 @@ so none is on a boundary.
 Quadratic model with flat benefit, float64, REPLICATES runs per point, each starting as one strain at
 (X_STAR (1 + s0), X_STAR (1 - s0)); s0 = 0 (balanced) and s0 = 0.5 are separate grids (--s0). Runs go in
 batches of whole points; after every batch OUT_DIR/oss_glyphs_s{s0}.csv is rewritten (one row per run:
-theta, b2, p, q, b1, s0, replicate, label, reason), and a point whose runs are all saved is skipped on a
+theta, b2, p, q, b1, s0, replicate, label, reason, and groups: the final groups as a JSON list of
+[x1, x2, share], so runs can be relabelled without re-simulating), and a point whose runs are all saved is skipped on a
 rerun. Replicate r of a point has random key fold_in(fold_in(seed, point), r).
 
 Usage:  python paper/run_oss_glyphs.py --out-dir DIR --s0 0
@@ -49,7 +50,7 @@ SIGMA = 0.005
 SEED = 0
 BATCH = 4000                                        # runs per batch (whole points)
 EXAMPLES = 3                                        # runs printed per label at the end
-FIELDS = ["theta", "b2", "p", "q", "b1", "s0", "replicate", "label", "reason"]
+FIELDS = ["theta", "b2", "p", "q", "b1", "s0", "replicate", "label", "reason", "groups"]
 
 
 def centres(intervals):
@@ -152,10 +153,12 @@ def main():
         res = oss.simulate(model.payoff, prm, np.tile(start(args.s0), (len(idx), 1)), keys, s)
 
         for j in range(len(idx)):
-            rows.append(dict(theta=repr(float(thetas[j])), b2=repr(float(b2s[j])), p=repr(float(p[j])),
-                             q=repr(float(q[j])), b1=repr(float(b1[j])), s0=args.s0, replicate=int(rep[j]), label=res["label"][j], reason=res["reason"][j]))
             n = res["n_groups"][j]
             groups = (res["group_mean"][j, :n], res["group_share"][j, :n])
+            rows.append(dict(theta=repr(float(thetas[j])), b2=repr(float(b2s[j])), p=repr(float(p[j])),
+                             q=repr(float(q[j])), b1=repr(float(b1[j])), s0=args.s0, replicate=int(rep[j]),
+                             label=res["label"][j], reason=res["reason"][j],
+                             groups=json.dumps([[float(m[0]), float(m[1]), float(sh)] for m, sh in zip(*groups)])))
             found = examples.setdefault(res["label"][j], [])
             if len(found) < EXAMPLES:
                 found.append((thetas[j], b2s[j], *groups))

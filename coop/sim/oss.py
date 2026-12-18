@@ -104,6 +104,15 @@ def same_groups(a, b, move):
     return bool(np.all(d.min(axis=1) <= move) and np.all(np.abs(sa - sb[nearest]) <= SETTLE_SHARE))
 
 
+def middle_name(middle, z_max):
+    """Name of a diagonal group by where it sits."""
+    if middle.sum() < LEVEL_TOL:
+        return "no investment"
+    if np.all(middle >= z_max - LEVEL_TOL):
+        return "maximum investment"
+    return "generalists"
+
+
 def classify(shares, means, z_max):
     keep = shares >= MIN_SHARE
     means = means[keep]
@@ -119,16 +128,13 @@ def classify(shares, means, z_max):
             return "division of labour"
         if diagonal.sum() > 1:
             return "other"
-        middle = means[diagonal][0]                       # the one diagonal group, named by where it sits
-        if middle.sum() < LEVEL_TOL:
-            return "division of labour + no investment"
-        if np.all(middle >= z_max - LEVEL_TOL):
-            return "division of labour + maximum investment"
-        return "division of labour + generalists"
+        return "division of labour + " + middle_name(means[diagonal][0], z_max)
     if len(means) == 1:
         return "generalists" if diagonal[0] else "one good"
     if not diagonal.any():
         return "one good"
+    if diagonal.sum() == 1 and not diagonal.all():         # groups leaning to one good, one diagonal group
+        return "one good + " + middle_name(means[diagonal][0], z_max)
     if diagonal.all() and np.ptp(total) > LEVEL_TOL:
         return "investors + free riders"
     return "other"
