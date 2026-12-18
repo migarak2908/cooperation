@@ -1,12 +1,13 @@
 """Journal figure: one panel of an OSS sweep (DIR/oss.npz from run_oss_sweep.py), every grid cell coloured
 by the OSS outcome label (coop.sim.oss.classify). With several replicates a cell shows its most common label
 (ties: the first in LABELS); the number of cells whose replicates disagree is printed, and --replicate K
-plots one replicate. Same size and style as paper/pq_outcomes.py, with the lines q = p, q = (p + 1)/2 and q = (3p - 1)/2 on
+plots one replicate. Same size and style as paper/pq_outcomes.py, with the lines q = p, q = (p + 1)/2 (and, with --extra-line, q = (3p - 1)/2) on
 a (p, q) grid; the legend sits below the axes. Plots saved data only. Saves oss_outcomes_<panel>[_rK].pdf
 and .png next to the results file.
 
 Usage:  python paper/oss_outcomes.py DIR/oss.npz
         python paper/oss_outcomes.py DIR/oss.npz --panel b2=1.5 --replicate 0
+        python paper/oss_outcomes.py DIR/oss.npz --extra-line            (with q = (3p - 1)/2)
 """
 
 import argparse
@@ -55,7 +56,7 @@ def most_common(labels):
     return counts.argmax(axis=-1), (counts.max(axis=-1) < labels.shape[-1])
 
 
-def figure(cat, x, y, names_xy, filename):
+def figure(cat, x, y, names_xy, filename, extra_line=False):
     use_font(**{"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
                 "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": FRAME_WIDTH,
                 "xtick.major.width": FRAME_WIDTH, "ytick.major.width": FRAME_WIDTH, "savefig.dpi": DPI})
@@ -73,10 +74,11 @@ def figure(cat, x, y, names_xy, filename):
         line = np.linspace(x[0], x[-1], 200)
         ax.plot(line, line, color="black", lw=LINE_WIDTH, ls=(0, (4, 2)))
         ax.plot(line, (line + 1) / 2, color="black", lw=LINE_WIDTH)
-        ax.plot(line, EXTRA_LINE(line), **EXTRA_STYLE)
+        if extra_line:
+            ax.plot(line, EXTRA_LINE(line), **EXTRA_STYLE)
         if (x[0], x[-1], y[0], y[-1]) == (TICKS[0], TICKS[-1], TICKS[0], TICKS[-1]):   # pq_outcomes.py's grid
             ax.set_xticks(TICKS); ax.set_yticks(TICKS)
-            for p0, dq, text, f in LINE_LABELS + [EXTRA_LABEL]:                # placed for that grid
+            for p0, dq, text, f in LINE_LABELS + ([EXTRA_LABEL] if extra_line else []):                # placed for that grid
                 slope = (f(p0 + 1e-3) - f(p0)) / 1e-3
                 ax.text(p0, f(p0) + dq, text, fontsize=FONT_SIZE, ha="center", va="top",
                         rotation=np.degrees(np.arctan(slope)), rotation_mode="anchor")
@@ -101,6 +103,7 @@ def main():
     parser.add_argument("--panel", metavar="NAME=V[,NAME=V]", default="",
                         help="the panel to plot, e.g. b2=1.5 (needed if the file has several)")
     parser.add_argument("--replicate", type=int, help="plot this replicate only (default: most common label)")
+    parser.add_argument("--extra-line", action="store_true", help="also draw q = (3p - 1)/2 on a (p, q) grid")
     args = parser.parse_args()
 
     r = np.load(args.results)
@@ -130,7 +133,7 @@ def main():
           f"K = {int(r['max_strains'])} strains\n")
 
     tag = f"{a}-{a_values[i]:g}_{b}-{b_values[j]:g}" + ("" if args.replicate is None else f"_r{args.replicate}")
-    figure(cat, x, y, (x_name, y_name), os.path.join(os.path.dirname(os.path.abspath(args.results)), f"oss_outcomes_{tag}"))
+    figure(cat, x, y, (x_name, y_name), os.path.join(os.path.dirname(os.path.abspath(args.results)), f"oss_outcomes_{tag}"), args.extra_line)
 
 
 if __name__ == "__main__":
