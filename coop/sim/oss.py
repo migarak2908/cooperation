@@ -109,7 +109,7 @@ def classify(shares, means, z_max):
     means = means[keep]
     total = means.sum(axis=1)
     lean = (means[:, 0] - means[:, 1]) / np.maximum(total, 1e-12)
-    diagonal = np.abs(lean) < LEAN_TOL
+    diagonal = (np.abs(lean) < LEAN_TOL) | (total < LEVEL_TOL)
     if np.all(total < LEVEL_TOL):
         return "no investment"
     if np.all(means >= z_max - LEVEL_TOL):

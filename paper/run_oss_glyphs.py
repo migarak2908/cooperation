@@ -137,6 +137,7 @@ def main():
           f"x {REPLICATES} replicates = {len(todo) * REPLICATES} runs")
 
     examples = {}                                    # label -> up to EXAMPLES (point, groups) from this session
+    others = {}                                      # point -> up to EXAMPLES groups of its "other" runs
     per_batch = max(1, args.batch // REPLICATES)
     t0 = time.time()
     for k in range(0, len(todo), per_batch):
@@ -153,10 +154,15 @@ def main():
         for j in range(len(idx)):
             rows.append(dict(theta=repr(float(thetas[j])), b2=repr(float(b2s[j])), p=repr(float(p[j])),
                              q=repr(float(q[j])), b1=repr(float(b1[j])), s0=args.s0, replicate=int(rep[j]), label=res["label"][j], reason=res["reason"][j]))
+            n = res["n_groups"][j]
+            groups = (res["group_mean"][j, :n], res["group_share"][j, :n])
             found = examples.setdefault(res["label"][j], [])
             if len(found) < EXAMPLES:
-                n = res["n_groups"][j]
-                found.append((thetas[j], b2s[j], res["group_mean"][j, :n], res["group_share"][j, :n]))
+                found.append((thetas[j], b2s[j], *groups))
+            if res["label"][j] == "other":
+                other = others.setdefault((float(thetas[j]), float(b2s[j])), [])
+                if len(other) < EXAMPLES:
+                    other.append(groups)
         save(rows, f"{name}.csv")
         print(f"batch {k // per_batch + 1}/{-(-len(todo) // per_batch)} done; {time.time() - t0:.0f} s", flush=True)
 
@@ -176,6 +182,14 @@ def main():
         for t, b, means, shares in found:
             print(f"    theta {t:6.2f}  b2' {b:5.3f}: " + "; ".join(f"({m[0]:.4f}, {m[1]:.4f}) {sh:.3f}"
                                                               for m, sh in zip(means, shares)))
+    print('\npoints with "other" runs: count, and the final groups of up to '
+          f'{EXAMPLES} of them (runs from this session only):')
+    for t, b in points:
+        n = sum(r["label"] == "other" for r in rows if (r["theta"], r["b2"]) == (repr(t), repr(b)))
+        if n:
+            print(f"  theta {t:6.2f}  b2' {b:5.3f}: {n} other")
+            for means, shares in others.get((t, b), []):
+                print("    " + "; ".join(f"({m[0]:.4f}, {m[1]:.4f}) {sh:.3f}" for m, sh in zip(means, shares)))
     print(f"\nsaved {name}.csv and {name}_caption.txt")
 
 

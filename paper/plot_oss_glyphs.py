@@ -19,8 +19,9 @@ from matplotlib.patches import Rectangle
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from oss_outcomes import LABELS
+from plot_basin_maps import PRIME
 from run_oss_glyphs import B2_INTERVALS, THETA_HALF, THETA_HALF_2, THETA_INTERVALS
-from style import MM, journal, plt
+from style import MM, journal, plt, use_font
 
 # ---------- settings ----------
 WIDTH_MM = 174                                      # double column
@@ -45,7 +46,7 @@ ALLOCATION_TYPES = [(45, THETA_HALF, 1), (THETA_HALF, 225, 2), (225, THETA_HALF_
                     (THETA_HALF_2, 405, 4)]                                     # (theta lo, hi, type)
 THETA_TICKS = {45: "45", 135: "135", 225: "225", 315: "315", 405: "45"}         # the axis is a circle
 TOTAL_TYPES = [(1, 1.6, 1), (0.5, 1, 2), (0, 0.5, 3)]                           # (b2' lo, hi, type)
-OUTCOME_COLUMNS = 3
+OUTCOME_COLUMNS = 2                                 # columns of the outcome key (3 overlap)
 
 
 def read(path):
@@ -64,10 +65,10 @@ def spacing(intervals):
 
 
 def figure(points, used, out):
-    journal()
-    plt.rcParams.update({"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
-                         "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": LINE_WIDTH,
-                         "xtick.major.width": LINE_WIDTH, "ytick.major.width": LINE_WIDTH})
+    journal()                                        # inward ticks on all sides; fonts as pq_outcomes.py:
+    use_font(**{"font.size": FONT_SIZE, "axes.labelsize": FONT_SIZE, "xtick.labelsize": FONT_SIZE,
+                "ytick.labelsize": FONT_SIZE, "legend.fontsize": FONT_SIZE, "axes.linewidth": LINE_WIDTH,
+                "xtick.major.width": LINE_WIDTH, "ytick.major.width": LINE_WIDTH})
     n_key = len(STABILITY) + -(-len(used) // OUTCOME_COLUMNS)
     key_h = n_key * KEY_ROW_MM + KEY_GAP_MM
     bottom = key_h + BELOW_MM
@@ -97,7 +98,7 @@ def figure(points, used, out):
     ax.set_xlim(45, 405); ax.set_ylim(0, 1.6)
     ax.set_xticks(list(THETA_TICKS), list(THETA_TICKS.values()))
     ax.set_xlabel(r"Angle around $p = q = 1$, $\theta$ (degrees)")
-    ax.set_ylabel(r"$b'_2$")
+    ax.set_ylabel(rf"$b{PRIME}_2$")                   # the font's own prime, as plot_basin_maps.py
 
     # stability strips
     for lo, hi, k in ALLOCATION_TYPES:
