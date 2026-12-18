@@ -115,7 +115,16 @@ def classify(shares, means, z_max):
     if np.all(means >= z_max - LEVEL_TOL):
         return "maximum investment"
     if np.any(~diagonal & (lean > 0)) and np.any(~diagonal & (lean < 0)):
-        return "division of labour" + (" + generalists" if diagonal.any() else "")
+        if not diagonal.any():
+            return "division of labour"
+        if diagonal.sum() > 1:
+            return "other"
+        middle = means[diagonal][0]                       # the one diagonal group, named by where it sits
+        if middle.sum() < LEVEL_TOL:
+            return "division of labour + no investment"
+        if np.all(middle >= z_max - LEVEL_TOL):
+            return "division of labour + maximum investment"
+        return "division of labour + generalists"
     if len(means) == 1:
         return "generalists" if diagonal[0] else "one good"
     if not diagonal.any():

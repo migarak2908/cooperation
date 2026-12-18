@@ -29,6 +29,8 @@ from pq_outcomes import (AXES_MM, DPI, FONT_SIZE, FRAME_WIDTH, LINE_LABELS, LINE
 LABELS = {"generalists": "#7fb3a6",
           "division of labour": "#d9531e",
           "division of labour + generalists": "#f5c6a7",
+          "division of labour + no investment": "#8f3a17",
+          "division of labour + maximum investment": "#6e5a8c",
           "one good": "#5b7fa8",
           "investors + free riders": "#e3c75f",
           "no investment": "#ffffff",
