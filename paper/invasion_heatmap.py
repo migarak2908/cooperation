@@ -39,6 +39,7 @@ from scipy import ndimage
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from style import DOUBLE, journal, letter, plt
 from coop.sim import engine, models, sweeps
+jax.config.update("jax_enable_x64", engine.Settings().x64)   # before any array: the engine's default is 64-bit
 
 POINTS = ["0.5,0.4", "0.8,0.7", "0.9,0.85", "1.1,1.0", "1.25,1.1", "1.5,1.0"]    # (p, q), q < p
 START = (0.4, 0.01)          # engine start, leaning to good 1

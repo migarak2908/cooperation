@@ -37,6 +37,7 @@ import jax.numpy as jnp
 from scipy.optimize import brentq
 
 from coop.sim import engine, models, sweeps
+jax.config.update("jax_enable_x64", engine.Settings().x64)   # before any array: the engine's default is 64-bit
 
 # ---------- settings ----------
 ROWS = [dict(b2=1.2, b1=1.35), dict(b2=0.3, b1=0.9)]          # top, bottom

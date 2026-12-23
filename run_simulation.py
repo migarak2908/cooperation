@@ -12,8 +12,10 @@ Usage:  python run_simulation.py --model quadratic --n 10               (quick t
         python run_simulation.py --model exp --sweep p_q --values beta=0.3,0.5    (other panel values)
         python run_simulation.py --model quadratic --sweep p_q_quadratic --n 20
         python run_simulation.py --model quadratic --sweep p_q_near_one --start 0.11,0.05   (one start)
-        python run_simulation.py --model quadratic --flat-benefit --sweep reached --n 41 --share-speed --start-x-star 0.005
+        python run_simulation.py --model quadratic --flat-benefit --sweep reached --n 41 --start-x-star 0.005
                                                                         (every run from its own x*)
+        python run_simulation.py --model quadratic --no-settled-shares --no-share-speed --no-x64
+                                                                        (the engine before settled shares)
         in Colab: %run run_simulation.py --model quadratic --n 10
 """
 
@@ -30,6 +32,9 @@ from coop.sim import engine, models, sweeps
 from coop.analysis import results
 
 GRID_N = 100                         # grid size per axis
+# the engine before settled_shares: files made then have none of these in their meta, and tags name these
+# settings relative to it, so the old engine still gives the old file names
+LEGACY = dict(settled_shares=False, share_speed=False, x64=False)
 
 
 def settings_for(model, sweep, **changes):
@@ -39,15 +44,18 @@ def settings_for(model, sweep, **changes):
 
 def make_tag(model, sweep, s, n, base, x_star_offset=None):
     """Model (with its options), sweep (with any panel values changed from the command line), grid size,
-    x_max, and every setting changed from the command line."""
+    x_max, every setting changed from the command line (share_speed and x64 when on), and "settled" for runs
+    with settled_shares, so no new file has an old file's name."""
     def short(k, v):
         if k == "start" and x_star_offset is not None:  # e.g. start-xstar+0.005
             return f"start-xstar+{x_star_offset:g}"
         if k == "start":                                # e.g. start-0.11-0.05
             return "start-" + "-".join(f"{x:g}" for xs in v for x in xs)
         return k if v is True else f"{k}{v:g}" if isinstance(v, float) else f"{k}-{v}"
-    changed = [short(k, v) for k, v in asdict(s).items() if k != "x_max" and v != getattr(base, k)]
-    return "_".join([model.tag, sweep.name] + sweeps.changed_values(sweep) + [f"n{n}", f"xmax{s.x_max:g}"] + changed)
+    base = replace(base, **LEGACY)
+    changed = [short(k, v) for k, v in asdict(s).items() if k not in ("x_max", "settled_shares") and v != getattr(base, k)]
+    return "_".join([model.tag, sweep.name] + sweeps.changed_values(sweep) + [f"n{n}", f"xmax{s.x_max:g}"] + changed
+                    + (["settled"] if s.settled_shares else []))
 
 
 def start_at_x_star(model, s, offset):
@@ -76,8 +84,9 @@ def load_or_simulate(model, sweep, s, n, tag, x_star_offset=None):
         # options and settings that no longer exist (files made before they were removed) are left out
         for key in ["model_options", "settings"]:
             old[key] = {k: v for k, v in old[key].items() if k in meta[key]}
-        # settings added since the file was made (e.g. share_speed) were at their defaults
-        defaults = {k: str(v) for k, v in asdict(engine.Settings()).items()}
+        # settings added since the file was made were at their defaults then: settled_shares, share_speed
+        # and x64 off (LEGACY), the others as today
+        defaults = {k: str(v) for k, v in {**asdict(engine.Settings()), **LEGACY}.items()}
         old["settings"] = {**{k: defaults[k] for k in meta["settings"] if k not in old["settings"] and k in defaults},
                            **old["settings"]}
         if old != json.loads(json.dumps(meta)):
@@ -105,6 +114,11 @@ def print_summary(arrays, sweep, s):
     print("runs that needed more slots: " + ", ".join(f"K={K}: {int((arrays['max_k'] >= K).sum())}" for K in s.k_levels)
           + f"; wanted more than {s.k_levels[-1]}: {int(arrays['overflow'].sum())}")
     print(f"runs pushed off a saddle at least once: {int((arrays['pushes'] > 0).sum())}")
+    if s.settled_shares and "died_splits" in arrays:
+        print(f"settled shares: split groups that died out before moving cascade_dist away "
+              f"{int(arrays['died_splits'].sum())} (in {int((arrays['died_splits'] > 0).sum())} runs); unstable "
+              f"shares found {int(arrays['unstable'].sum())} times; solves that did not settle "
+              f"{int(arrays['unsettled'].sum())}")
     (a, a_values), (b, b_values) = sweep.panels
     for i, va in enumerate(a_values):
         for j, vb in enumerate(b_values):
@@ -127,9 +141,15 @@ def parse_args():
     engine_options = parser.add_argument_group("settings (default: the model's / sweep's)")
     for name in ["x_max", "x_min", "max_dt", "max_steps", "tol"]:
         engine_options.add_argument("--" + name.replace("_", "-"), type=int if name == "max_steps" else float)
-    engine_options.add_argument("--x64", action="store_true", default=None, help="64-bit floats")
+    engine_options.add_argument("--x64", action="store_true", default=None, help="64-bit floats (default)")
+    engine_options.add_argument("--no-x64", dest="x64", action="store_false", default=None, help="32-bit floats")
     engine_options.add_argument("--share-speed", action="store_true", default=None,
-                                help="groups move at speed share x gradient instead of gradient")
+                                help="groups move at speed share x gradient (default)")
+    engine_options.add_argument("--no-share-speed", dest="share_speed", action="store_false", default=None,
+                                help="groups move at speed gradient")
+    engine_options.add_argument("--no-settled-shares", dest="settled_shares", action="store_false", default=None,
+                                help="shares and strategies change together each step (the old engine, with "
+                                     "--no-share-speed --no-x64)")
     engine_options.add_argument("--start", action="append", metavar="X1,X2",
                                 help="start every grid point here instead of the four corners (repeatable)")
     engine_options.add_argument("--start-x-star", type=float, metavar="D",
@@ -159,6 +179,8 @@ def main():
                          + ", ".join(k for k, v in sweeps.SWEEPS.items() if v.params == set(model.params)))
     base = settings_for(model, sweep)
     s = settings_for(model, sweep, **{k: v for k, v in args.items() if k in asdict(base) and v is not None})
+    if s.settled_shares and not s.x64:
+        raise SystemExit("settled shares need 64-bit floats: drop --no-x64, or add --no-settled-shares")
     jax.config.update("jax_enable_x64", s.x64)
     tag = make_tag(model, sweep, s, args["n"], base, x_star_offset)
 

@@ -11,13 +11,15 @@ The analysis needs no JAX, so a file made on Colab can be analysed locally.
 
 ## Setup
 
-Locally: `pip install jax numpy scipy matplotlib`, then run from the repo folder.
+Locally: `pip install jax diffrax numpy scipy matplotlib`, then run from the repo folder. Diffrax solves the
+replicator equation for the engine's group shares; on Colab add `!pip install diffrax` before the first run.
 
 On Colab: Runtime → Change runtime type → T4 GPU, then
 
 ```
 !git clone https://github.com/migarak2908/cooperation.git
 %cd cooperation
+!pip install -q diffrax
 %run run_simulation.py --model quadratic --n 10
 ```
 
@@ -65,8 +67,19 @@ starts every grid point once, at its own balanced point (x* + D, x* + D), x* = (
 | `--flat-benefit` | quadratic: the benefit stays at its maximum past its peak `Mp = b1'/(2 b2')` instead of falling |
 | `--flat-cost` | quadratic: the cost stays at its maximum past `Mq = 1/2`; no effect while `x_max <= 0.5` |
 | `--start-x-star D` | quadratic: every grid point starts once, at its own (x* + D, x* + D) |
-| `--share-speed` | each group moves at its share × its gradient instead of its gradient (the cycling check is scaled to match) |
-| `--x-max`, `--x-min`, `--max-dt`, `--max-steps`, `--tol`, `--x64` | engine settings for this run |
+| `--no-settled-shares` | shares and strategies change together in each step, instead of the shares being at their replicator equilibrium every step |
+| `--no-share-speed` | each group moves at its gradient instead of its share × its gradient |
+| `--no-x64` | 32-bit floats (needs `--no-settled-shares`) |
+| `--x-max`, `--x-min`, `--max-dt`, `--max-steps`, `--tol` | engine settings for this run |
+
+By default the engine follows the standard assumptions of adaptive dynamics after branching (mutations
+rare): every step the groups' shares are solved for the current strategies (`coop/sim/replicator.py`;
+a group that is dying out is removed by running the replicator equation until it settles), then each
+group moves at its share × its gradient, in 64-bit. Unstable share equilibria are checked for after each
+chunk and settled away from. The summary prints how often that happened, solves that did not settle, and
+splits where one new group died out before moving `cascade_dist` away (the engine won't split there again).
+The engine before this is `--no-settled-shares --no-share-speed --no-x64`; it gives exactly the old
+results and file names. (`--share-speed` and `--x64` are still accepted, and are now the defaults.)
 
 Everything else (time step, chunk size, batch sizes, split and merge distances, …) is in `Settings` in
 `coop/sim/engine.py`. Priority, lowest first: `Settings` defaults → the model's → the sweep's → the
@@ -78,9 +91,13 @@ It prints payoff checks for the model and a summary (runs finished and capped at
 used, runs that needed more group slots or were pushed off a saddle), and saves `results_<tag>.npz`:
 the final traits `xs` and shares `fs` of every run, laid out (start, panel a, panel b, grid row, grid
 column, group, good), plus everything needed to read them. The tag names the model and its options,
-the sweep, changed panel values, `n`, `x_max` and every setting changed on the command line, e.g.
-`results_quadratic_flat_p_q_near_one_n100_xmax0.5_share_speed.npz`. If the file already exists it is
-loaded instead of re-run (delete it to re-run); if it was made with different settings the run stops.
+the sweep, changed panel values, `n`, `x_max`, every setting changed on the command line (with
+`share_speed` and `x64` named when on), and ends in `settled` for runs with settled shares, e.g.
+`results_quadratic_flat_p_q_near_one_n100_xmax0.5_share_speed_x64_settled.npz` (the default) or
+`results_quadratic_flat_p_q_near_one_n100_xmax0.5_share_speed.npz` (an old run). If the file already
+exists it is loaded instead of re-run (delete it to re-run); if it was made with different settings the
+run stops. Files made before settled shares were made with `settled_shares` and `share_speed` off unless
+their settings say otherwise.
 
 Read it with `coop.analysis.results.load(name)`, and measure how specialised the runs end up with
 `coop.analysis.specialisation.individual` / `population` (as `paper/pq_specialisation.py` does).
@@ -153,12 +170,13 @@ widths, `letter()` for panel labels):
 | `pq_outcomes.py RESULTS.npz [--width single\|double] [--slice [P]] [--letter] [--panel b2=1.5] [--start 0]` | a `p_q_near_one` results file made since the engine records `first_branch` | (p, q) coloured by outcome: generalists, division of labour, division of labour + generalist, other, x\* not reached (the run's first split or saddle push wasn't at x\*); journal size (85 mm, or 174 mm as panel a), unused categories left out, optional dotted line at panel b's p; vector PDF + PNG next to the results file, caption parameters printed |
 | `ibs_regimes.py [A.npz B.npz C.npz]` | three `--record full` files, q = 0.65, 0.75, 0.9 | `paper/figures/ibs_regimes.pdf`: final populations in the three q regimes |
 | `transect.py [--transect DIR --pilot DIR]` | `--record summary` files `q*.npz` | `paper/figures/transect*.pdf`: leans against q, final populations, var v over time |
-| `invasion_heatmap.py [--points p,q ...] [--b1 --b2]` | none (runs the engine itself; needs jax, scipy) | `paper/figures/invasion_heatmap.pdf`: invasion fitness of every mutant into a converged single specialist, for (p, q) with q < p, full domain and zoomed on the resident; prints whether the invadable region touches the resident and its distance (gap); `--path K`: the same map at K states along the engine's path from `--start` to the specialist, with the local curvature λ |
+| `invasion_heatmap.py [--points p,q ...] [--b1 --b2]` | none (runs the engine itself; needs jax, diffrax, scipy) | `paper/figures/invasion_heatmap.pdf`: invasion fitness of every mutant into a converged single specialist, for (p, q) with q < p, full domain and zoomed on the resident; prints whether the invadable region touches the resident and its distance (gap); `--path K`: the same map at K states along the engine's path from `--start` to the specialist, with the local curvature λ |
 | `reached_region.py RESULTS.npz [--ibs A B C D]` | a `reached` results file and four `--record full` files | `paper/figures/reached_region.pdf`: the engine's outcome over (q, b2') (`specialisation.outcome`) and the individual-based populations at four points |
 | `run_outcome_grid.py --out-dir DIR [--s0 ...] [--p ...] [--status] [--dry-run]` | none (runs `run_individual_sim.py`) | `DIR/outcome_p{p}_s{s0}.npz`: individual-based runs over p and the starting allocation s0; existing files are skipped |
 | `classify_outcomes.py DIR [--check]` | the `outcome_p*_s*.npz` files | `DIR/outcome_classification.csv`: each replicate's outcome; `--check`: how much each run still changed over its last 10% |
 | `make_outcome_grid.py DIR/outcome_classification.csv [--width double]` | that CSV | `outcome_grid.pdf/.png` next to it: the outcome of every replicate over (p, s0) |
-| `basin_maps.py [--n 50] [--out-dir DIR] [--compare-x-min]` | none (runs the engine; needs jax, scipy) | `basin_maps_*.csv` and `basin_maps_settings.json`: where the monomorphic dynamics converge from each start |
+| `basin_maps.py [--n 50] [--out-dir DIR] [--compare-x-min]` | none (runs the engine; needs jax, diffrax, scipy) | `basin_maps_*.csv` and `basin_maps_settings.json`: where the monomorphic dynamics converge from each start |
+| `compare_engine_shares.py [--n 41]` | none (runs the engine four times; needs jax, diffrax) | prints, for the p_q_near_one sweep from two starts, how the final labels change with settled shares and share speed switched on and off, against the old engine |
 | `plot_basin_maps.py [--dir DIR]` | those files | `basin_maps.pdf/.png` and `basin_maps_caption.txt` |
 | `oss_outcomes.py DIR/oss.npz [--panel b2=1.5] [--replicate K]` | `oss.npz` from `run_oss_sweep.py` | one panel's grid coloured by OSS label (most common over replicates), as `pq_outcomes.py`, legend below; `oss_outcomes_<panel>.pdf/.png` next to it |
 
@@ -183,6 +201,7 @@ coop/
     sweeps.py             parameter sweeps
     engine.py             the adaptive dynamics (Settings, simulate)
     oss.py                the oligomorphic stochastic simulation (Settings, simulate)
+    replicator.py         shares of coexisting groups: equal payoffs, and the replicator equation run until it settles (Diffrax)
   analysis/               reading files, measures and figures (numpy and matplotlib only)
     results.py            saving and loading results files
     specialisation.py     how specialised runs end up, and what their groups split into

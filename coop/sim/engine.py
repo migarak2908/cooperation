@@ -4,6 +4,11 @@ Works for any payoff model (coop/sim/models.py) over any sweep (coop/sim/sweeps.
 about a particular model: gradients, Hessians and Jacobians all come from jax applied to the model's
 payoff.
 
+With settled_shares (the default) groups' shares are always at their replicator equilibrium, as in standard
+adaptive dynamics (mutations rare): each step the shares are solved for the current strategies
+(coop/sim/replicator.py), then every group moves at speed share x gradient. Without it, shares and strategies
+change together in each step (the engine before settled_shares; also switch off share_speed and x64 for it).
+
 Each run (one parameter point and one start) is advanced `chunk` steps at a time. After each chunk:
   - a stopped group on a saddle is pushed off it along the unstable direction
   - a stopped group at an attracting point whose payoff curves upwards splits in two
@@ -20,7 +25,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from coop.sim import sweeps
+from coop.sim import replicator, sweeps
+
+UNSTABLE = 1e-9          # settled shares are unstable if the replicator Jacobian has an eigenvalue above this
+NUDGE = 1e-3             # unstable shares are moved this far along the unstable direction before settling again
+SETTLE_BATCH = 64        # runs whose shares are settled again together after the stability check
 
 
 @dataclass
@@ -49,8 +58,9 @@ class Settings:
     saddle_tol: float = 1e-4         # Jacobian eigenvalues above this make a saddle (0 = neutral, as when p = q)
     cascade_dist: float = 0.05       # a group splits again only after moving this far from its last split
     cycle_ratio: float = 0.1         # cycling: net movement < this x (chunk * dt * gradient)
-    share_speed: bool = False        # groups move at speed share x gradient (cycling check scaled to match)
-    x64: bool = False                # 32-bit gave identical labels and is much faster on GPU
+    settled_shares: bool = True      # shares at their replicator equilibrium every step (needs x64)
+    share_speed: bool = True         # groups move at speed share x gradient (cycling check scaled to match)
+    x64: bool = True                 # 64-bit floats (jax_enable_x64 must be on before any array is made)
 
     @property
     def starts(self):
@@ -82,9 +92,16 @@ def largest_eigen(A):
 def make_engine(model, s):
     """(run_chunk, check), jitted and vmapped over populations. Per population xs: (K slots, 2 goods),
     fs: (K,), a slot with share 0 unused; params: the run's parameter values in model.params order."""
+    if s.settled_shares and not s.x64:
+        raise SystemExit("settled_shares needs x64: switch on x64, or switch off settled_shares too")
+    if s.x64 and not jax.config.jax_enable_x64:
+        raise SystemExit("x64 is on but jax_enable_x64 isn't: call jax.config.update('jax_enable_x64', True) "
+                         "before any array is made")
     payoff_of = lambda params: lambda y, xs, fs: jnp.sum(fs * model.payoff(y, xs, dict(zip(model.params, params))))
+    matrix = lambda params, xs: model.payoff(xs[:, None, :], xs[None, :, :], dict(zip(model.params, params)))
 
     def run_chunk(params, xs, fs, dt):
+        """Old engine: shares and strategies change together in each step."""
         payoff = payoff_of(params)
         group_payoffs = jax.vmap(payoff, in_axes=(0, None, None))
         group_grads = jax.vmap(jax.grad(payoff), in_axes=(0, None, None))
@@ -126,7 +143,46 @@ def make_engine(model, s):
             return (xs, fs), None
 
         (xs, fs), _ = jax.lax.scan(step, (xs, fs), None, length=s.chunk)
-        return xs, fs
+        return xs, fs, jnp.zeros(K, bool), jnp.array(True)
+
+    def run_chunk_settled(params, xs, fs, dt):
+        """Each step: shares at equal payoffs for the current strategies, then strategies move at speed share x
+        gradient. If equal payoffs would need a share below min_share (a group is dying out) the run waits
+        for the rest of the chunk; the shares are then settled with the replicator equation, which removes
+        that group. Returns strategies, shares, the slots whose group died out, and whether shares settled."""
+        group_grads = jax.vmap(jax.grad(payoff_of(params)), in_axes=(0, None, None))
+        K = xs.shape[0]
+        slots = jnp.arange(K)
+
+        def step(state, _):
+            xs, fs, waiting = state
+            alive = fs > 0
+
+            # 1. shares at equal payoffs, unless a group is dying out
+            f_eq = replicator.equal_payoff(matrix(params, xs), alive)
+            ok = jnp.all(jnp.where(alive, jnp.isfinite(f_eq) & (f_eq >= s.min_share), True))
+            waiting = waiting | ~ok
+            fs = jnp.where(waiting, fs, f_eq)
+
+            # 2.-3. gradients with those shares; move at speed share x gradient
+            grads = group_grads(xs, xs, fs)
+            moving = alive & ~waiting
+            xs = jnp.where(moving[:, None], jnp.clip(xs + dt * fs[:, None] * grads, s.x_min, s.x_max), xs)
+
+            # 4. merge check: the closest pair of groups, if closer than merge_gap
+            dist = jnp.linalg.norm(xs[:, None, :] - xs[None, :, :], axis=-1)
+            dist = jnp.where(alive[:, None] & alive[None, :] & (slots[:, None] < slots[None, :]), dist, jnp.inf)
+            i, j = jnp.argmin(dist) // K, jnp.argmin(dist) % K
+            merge = dist[i, j] < s.merge_gap
+            merged_x = (fs[i] * xs[i] + fs[j] * xs[j]) / (fs[i] + fs[j])
+            xs = jnp.where(merge, xs.at[i].set(merged_x), xs)
+            fs = jnp.where(merge, fs.at[i].add(fs[j]).at[j].set(0.0), fs)
+            return (xs, fs, waiting), None
+
+        (xs, fs, _), _ = jax.lax.scan(step, (xs, fs, jnp.array(False)), None, length=s.chunk)
+        # settle the shares once more, so they match the final strategies
+        new_fs, settled = replicator.settle(matrix(params, xs), fs, s.min_share)
+        return xs, new_fs, (fs > 0) & (new_fs == 0), settled
 
     def check(params, xs, fs):
         """Per group, with goods at a wall left out:
@@ -158,7 +214,25 @@ def make_engine(model, s):
         mu, u = jax.vmap(largest_eigen)(J)
         return g, gap, lam, v, mu, u
 
-    return jax.jit(jax.vmap(run_chunk)), jax.jit(jax.vmap(check))     # vmap: many populations at once
+    settle = lambda A, f: replicator.settle(A, f, s.min_share)
+    chunk = run_chunk_settled if s.settled_shares else run_chunk
+    # vmap: many populations at once
+    return (jax.jit(jax.vmap(chunk)), jax.jit(jax.vmap(check)), jax.jit(jax.vmap(matrix)), jax.jit(jax.vmap(settle)))
+
+
+def unstable_direction(A, f):
+    """Largest real eigenvalue of the replicator equation's Jacobian at shares f, over the present groups
+    and restricted to changes that keep sum f = 1, and its direction as a change of every slot's share."""
+    present = np.flatnonzero(f > 0)
+    Ap, fp = A[np.ix_(present, present)], f[present]
+    w = Ap @ fp
+    J = np.diag(w - fp @ w) + fp[:, None] * (Ap - w[None, :] - (Ap.T @ fp)[None, :])
+    Q = np.linalg.svd(np.ones((1, len(fp))))[2][1:].T              # orthonormal basis of sum = 0
+    vals, vecs = np.linalg.eig(Q.T @ J @ Q)
+    k = np.argmax(vals.real)
+    direction = np.zeros_like(f)
+    direction[present] = Q @ vecs[:, k].real
+    return vals[k].real, direction
 
 
 # ---------- running every population until it has finished ----------
@@ -183,26 +257,41 @@ class Runs:
         self.overflow = np.zeros(N, bool)                 # wanted more than k_levels[-1] slots
         self.pushes = np.zeros(N, int)                    # times a group was pushed off a saddle
         self.first_branch = np.full((N, 2), np.nan)       # where the run first split or was pushed; NaN: never
+        self.died_splits = np.zeros(N, int)               # split groups that died out before moving cascade_dist
+        self.unstable = np.zeros(N, int)                  # times settled shares were found unstable
+        self.unsettled = np.zeros(N, int)                 # share solves that did not settle
 
     def results(self):
         s = self.shape
         return dict(xs=self.xs.reshape(*s, -1, 2), fs=self.fs.reshape(*s, -1), steps=self.steps.reshape(s),
                     status=self.status.reshape(s), dt=self.dt.reshape(s), max_k=self.max_k.reshape(s),
                     overflow=self.overflow.reshape(s), pushes=self.pushes.reshape(s),
-                    first_branch=self.first_branch.reshape(*s, 2))
+                    first_branch=self.first_branch.reshape(*s, 2), died_splits=self.died_splits.reshape(s),
+                    unstable=self.unstable.reshape(s), unsettled=self.unsettled.reshape(s))
 
 
 def advance(engine, s, runs, ids, K, size):
     """One chunk for the runs in ids (all with K slots), then the check and the decisions. Returns the
     runs that carry on at this K, and those that moved up to more slots."""
-    run_chunk_all, check_all = engine
+    run_chunk_all, check_all, _, _ = engine
     ids = np.array(ids)
-    padded = np.concatenate([ids, np.repeat(ids[:1], size - len(ids))])     # fixed batch size
+    n = len(ids)
+    padded = np.concatenate([ids, np.repeat(ids[:1], size - n)])     # fixed batch size
     params = runs.params[padded]
     x_start = runs.xs[ids, :K]
-    xs, fs = run_chunk_all(params, runs.xs[padded, :K], runs.fs[padded, :K], runs.dt[padded])
-    g, gap, lam, v, mu, u = (np.asarray(a)[:len(ids)] for a in check_all(params, xs, fs))
-    xs, fs = np.asarray(xs)[:len(ids)], np.asarray(fs)[:len(ids)]
+    xs, fs, extinct, settled = (np.array(a) for a in run_chunk_all(params, runs.xs[padded, :K], runs.fs[padded, :K],
+                                                                   runs.dt[padded]))
+    extinct, settled = extinct[:n], settled[:n]
+    if s.settled_shares:
+        unstable, extinct2, settled2 = settle_unstable(engine, params, xs, fs, n)
+        runs.unstable[ids] += unstable
+        extinct, settled = extinct | extinct2, settled & settled2
+    runs.unsettled[ids] += ~settled
+    g, gap, lam, v, mu, u = (np.asarray(a)[:n] for a in check_all(params, xs, fs))
+    xs, fs = xs[:n], fs[:n]
+    # a split group that died out before moving cascade_dist away: the engine won't split there again
+    near_origin = np.linalg.norm(xs - runs.origin[ids, :K], axis=-1) < s.cascade_dist        # never split: False
+    runs.died_splits[ids] += (extinct & near_origin).sum(axis=1)
     runs.steps[ids] += s.chunk
     runs.time[ids] += s.chunk * runs.dt[ids]
 
@@ -240,6 +329,30 @@ def advance(engine, s, runs, ids, K, size):
     done = finished | capped
     runs.status[ids] = np.where(finished, 1, np.where(capped, 2, 0))
     return ids[~done & ~moved_up], ids[moved_up & ~done]
+
+
+def settle_unstable(engine, params, xs, fs, n):
+    """In runs with 2 or more groups (the first n of the batch), shares that are an unstable equilibrium of
+    the replicator equation are moved slightly along the unstable direction and settled again; fs is
+    changed in place. Returns per run: unstable (found or not), slots whose group died out, settled."""
+    _, _, matrix_all, settle_all = engine
+    A = np.asarray(matrix_all(params, xs))
+    unstable, extinct, settled = np.zeros(n, bool), np.zeros(fs[:n].shape, bool), np.ones(n, bool)
+    for r in np.flatnonzero((fs[:n] > 0).sum(axis=1) >= 2):
+        largest, direction = unstable_direction(A[r], fs[r])
+        if largest > UNSTABLE:
+            unstable[r] = True
+            nudged = np.where(fs[r] > 0, np.maximum(fs[r] + NUDGE * direction, NUDGE * fs[r]), 0.0)
+            fs[r] = nudged / nudged.sum()
+    todo = np.flatnonzero(unstable)
+    for k in range(0, len(todo), SETTLE_BATCH):          # fixed batch size: compiled once
+        rows = todo[k:k + SETTLE_BATCH]
+        padded = np.concatenate([rows, np.repeat(rows[:1], SETTLE_BATCH - len(rows))])
+        new_fs, ok = (np.asarray(a)[:len(rows)] for a in settle_all(A[padded], fs[padded]))
+        extinct[rows] = (fs[rows] > 0) & (new_fs == 0)
+        settled[rows] = ok
+        fs[rows] = new_fs
+    return unstable, extinct, settled
 
 
 def split(s, runs, run, groups, v, K):
