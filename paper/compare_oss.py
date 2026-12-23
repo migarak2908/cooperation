@@ -39,7 +39,7 @@ SEED = 0
 MARK = 0.2                                          # label shares differing by more: marked *
 ALGORITHMS = ["oss", "oss_id"]
 FIELDS = ["algorithm", "theta", "b2", "p", "q", "b1", "s0", "replicate", "label", "reason", "groups", "invasions",
-          "t", "attempts", "coexistence", "most_strains"]
+          "t", "attempts", "overshoots", "coexistence", "most_strains"]
 
 
 def points():
@@ -71,7 +71,8 @@ def run_batch(algorithm, pts, s0, replicates, model):
                    q=repr(float(q[j])), b1=repr(float(b1[j])), s0=s0, replicate=int(rep[j]), label=res["label"][j],
                    reason=res["reason"][j], groups=json.dumps(groups), invasions=int(res["invasions"][j]))
         if algorithm == "oss_id":
-            row.update(t=float(res["t"][j]), attempts=int(res["attempts"][j]), coexistence=int(res["coexistence"][j]),
+            row.update(t=float(res["t"][j]), attempts=int(res["attempts"][j]), overshoots=int(res["overshoots"][j]),
+                       coexistence=int(res["coexistence"][j]),
                        most_strains=int(res["most_strains"][j]))
         rows.append(row)
     return rows
@@ -104,12 +105,16 @@ def write_caption(path, replicates):
             f"oss_id (coop/sim/oss_id.py, after Ito & Dieckmann 2007, Appendix, asexual model): per-capita growth is the "
             f"replicator equation, df_i/dt = f_i (W(z_i) - Wbar), with birth rate 1 for every strain, so death rate = "
             f"1 - (W - Wbar) and a mutant invades with probability max(0, W(mutant) - Wbar). Mutation probability mu = "
-            f"{b.mu}, population size n = {b.n}; each mutation attempt takes a waiting time -ln(rho)/(mu n). An accepted "
+            f"{b.mu}, population size n = {b.n}. Attempts are scaled for speed without changing the process: with c = "
+            f"min(1, {oss_id.SCALE_MARGIN:g} x the largest invasion fitness on a grid of offsets -{oss_id.GRID_REACH} "
+            f"to +{oss_id.GRID_REACH} sigma in steps of sigma around every strain), a mutant is accepted with "
+            f"probability max(0, W(mutant) - Wbar)/c and each attempt takes a waiting time -ln(rho)/(mu n c); a run "
+            f"with c <= {oss_id.C_MIN:g} has no invader. An accepted "
             f"mutant replaces its parent if, with the mutant in the parent's place, every share at equal payoffs is "
             f"above eps = 1/n = {b.eps:g} and the parent's payoff is below the population average; otherwise it joins "
             f"at share eps and the replicator equation is run until it settles, deleting strains below eps. At most "
             f"{oss_id.MAX_STRAINS} strains (no merging). A run stops when its groups are unchanged over "
-            f"{oss_id.SETTLE_EVERY} of its invasions, after {oss_id.MAX_FAILS:,} failed attempts in a row, after "
+            f"{oss_id.SETTLE_EVERY} of its invasions, after {oss_id.MAX_FAILS:,} failed (scaled) attempts in a row, after "
             f"{oss_id.MAX_INVASIONS} invasions, or when it would need more strains.\n"
             f"Groups (both): strains within {oss.GROUP_DIST:g} sigma of each other, single linkage; labelled by "
             f"coop.sim.oss.classify.\n")
@@ -136,6 +141,9 @@ def report(rows, pts, s0_values, replicates):
         for a in ALGORITHMS:
             mine = [r["reason"] for r in rows if key(r) == (repr(t), repr(b)) and r["algorithm"] == a]
             print(f"  theta {t:6.2f}  b2' {b:5.3f}  {a:7s}: " + ", ".join(f"{x} {mine.count(x)}" for x in sorted(set(mine))))
+    ours = [r for r in rows if r["algorithm"] == "oss_id"]
+    print(f"\noss_id attempts with W - Wbar above the scale c: {sum(int(r['overshoots']) for r in ours)} "
+          f"(of {sum(int(r['attempts']) for r in ours)} attempts)")
 
 
 def main():

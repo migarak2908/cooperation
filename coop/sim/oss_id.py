@@ -11,23 +11,35 @@ Translation to this game:
 
 One run:
   1. start: one strain with share 1, t = 0
-  2. mutation attempt: parent i with probability f_i; mutant = z_i + Normal(0, sigma) in each good, clipped
-     to [0, z_max]; t += -ln(rho)/(mu n), rho uniform on (0, 1), for every attempt
-  3. accept with probability max(0, W(mutant) - Wbar); if rejected, back to 2
-  4. replacement test: the mutant in its parent's place, new shares f' from equal_payoff. The mutant replaces
+  2. for the current population, the scale c = min(1, SCALE_MARGIN x the largest W(y) - Wbar over a grid
+     of strategies y around every strain: offsets -GRID_REACH to +GRID_REACH sigma in steps of sigma in each
+     good, clipped to [0, z_max]); if c <= C_MIN no nearby mutant has an advantage and the run stops
+     ("no invader")
+  3. mutation attempt: parent i with probability f_i; mutant = z_i + Normal(0, sigma) in each good, clipped
+     to [0, z_max]; t += -ln(rho)/(mu n c), rho uniform on (0, 1), for every attempt
+  4. accept with probability max(0, W(mutant) - Wbar) / c; if rejected, back to 3
+  5. replacement test: the mutant in its parent's place, new shares f' from equal_payoff. The mutant replaces
      its parent if every f' > eps and the parent's payoff against the new population is below that
-     population's average (a singular or non-finite solve fails the test)
-  5. otherwise the mutant joins as a new strain: residents at f (1 - eps), the mutant at eps, then settle
-     (the replicator equation, deleting strains that fall below eps)
+     population's average (a singular or non-finite solve fails the test); then back to 2
+  6. otherwise the mutant joins as a new strain: residents at f (1 - eps), the mutant at eps, then settle
+     (the replicator equation, deleting strains that fall below eps); then back to 2
+
+Why scaling by c is exact: attempts at rate mu n, each succeeding with probability f, are the same process as
+attempts at rate mu n c, each succeeding with probability f / c, as long as f <= c. So time, and which mutant
+succeeds, are unchanged; only fewer attempts are needed. Attempts with f > c (where the grid missed the
+largest advantage) are counted ("overshoots").
 
 Until a mutant is accepted the population doesn't change, so attempts are drawn BLOCK at a time; the first
 accepted one in the block is taken and the rest discarded, and t gets the waits up to and including it (the
 whole block if none was accepted).
 
 A run stops ("reason") when its groups are the same as SETTLE_EVERY of its own invasions earlier ("settled";
-a run that has reached its next check waits for the others in the batch), after MAX_FAILS failed attempts in
-a row ("no invader"), after MAX_INVASIONS invasions ("capped"), when a 9th strain would have to be kept
-("too many strains") or when settle did not finish ("dynamics not settled").
+a run that has reached its next check waits for the others in the batch), after MAX_FAILS (scaled) failed
+attempts in a row or when c <= C_MIN ("no invader"), after MAX_INVASIONS invasions ("capped"), when a 9th
+strain would have to be kept ("too many strains") or when settle did not finish ("dynamics not settled").
+
+One compiled call advances each running run until it reaches its next check, a mutant has to join as a new
+strain, or it stops; Python only settles, tests for settled and drops stopped runs from the batch.
 """
 
 from dataclasses import dataclass
@@ -42,9 +54,12 @@ from coop.sim.replicator import equal_payoff, settle
 
 MAX_STRAINS = 8            # strains a run can hold (one more slot holds a joining mutant)
 BLOCK = 4096               # mutation attempts drawn together
-MAX_FAILS = 100_000_000    # failed attempts in a row: "no invader"
+MAX_FAILS = 1_000_000      # failed (scaled) attempts in a row: "no invader"
 MAX_INVASIONS = 3000       # "capped"
 SETTLE_EVERY = 100         # invasions between settled tests
+GRID_REACH = 6             # the scale's grid: offsets -6 to +6 sigma in steps of sigma in each good ...
+SCALE_MARGIN = 1.5         # ... and c = min(1, 1.5 x the largest advantage on it)
+C_MIN = 1e-12              # c at or below this (rounding level): no invader
 
 RUNNING, NO_INVADER, SETTLED, CAPPED, TOO_MANY, NOT_SETTLED = range(6)
 REASONS = ["running", "no invader", "settled", "capped", "too many strains", "dynamics not settled"]
@@ -67,25 +82,16 @@ class Run(NamedTuple):
     z: jax.Array               # strategies (K + 1, 2), occupied slots first, 0 in empty slots
     f: jax.Array               # shares (K + 1,), 0 in empty slots
     t: jax.Array               # time
-    attempts: jax.Array        # mutation attempts
+    attempts: jax.Array        # (scaled) mutation attempts
     fails: jax.Array           # failed attempts since the last accepted one
+    overshoots: jax.Array      # attempts whose W - Wbar was above c
     invasions: jax.Array       # accepted mutants
-    coexistence: jax.Array     # times step 5 ran
+    coexistence: jax.Array     # times step 6 ran
     most_strains: jax.Array    # largest number of strains held
     reason: jax.Array
 
 
-# ---------- steps 2-5 ----------
-
-def attempts(key, z, f, s):
-    """A block of mutation attempts: parents (BLOCK,), mutants (BLOCK, 2), uniform numbers for the
-    acceptance test (BLOCK,) and waits (BLOCK,)."""
-    k_parent, k_noise, k_accept, k_wait = jax.random.split(key, 4)
-    parent = jax.random.categorical(k_parent, jnp.log(f), shape=(BLOCK,))
-    mutant = jnp.clip(z[parent] + s.sigma * jax.random.normal(k_noise, (BLOCK, 2), z.dtype), 0, s.z_max)
-    wait = jax.random.exponential(k_wait, (BLOCK,), z.dtype) / (s.mu * s.n)          # -ln(rho) / (mu n)
-    return parent, mutant, jax.random.uniform(k_accept, (BLOCK,), z.dtype), wait
-
+# ---------- the steps ----------
 
 def invasion_fitness(P, z, f, y):
     """W(y) - Wbar for mutants y (..., 2) against strains z with shares f."""
@@ -93,8 +99,27 @@ def invasion_fitness(P, z, f, y):
     return W(y) - f @ W(z)
 
 
+def scale(P, z, f, s):
+    """Step 2: c = min(1, SCALE_MARGIN x the largest W(y) - Wbar on the grid around every strain)."""
+    steps = s.sigma * jnp.arange(-GRID_REACH, GRID_REACH + 1, dtype=z.dtype)
+    grid = jnp.stack(jnp.meshgrid(steps, steps), axis=-1).reshape(-1, 2)
+    y = jnp.clip(z[:, None, :] + grid[None], 0, s.z_max)                 # (K + 1, 169, 2)
+    advantage = jnp.where((f > 0)[:, None], invasion_fitness(P, z, f, y), -jnp.inf)
+    return jnp.minimum(1.0, SCALE_MARGIN * advantage.max())
+
+
+def attempts(key, z, f, s):
+    """A block of mutation attempts: parents (BLOCK,), mutants (BLOCK, 2), uniform numbers for the
+    acceptance test (BLOCK,) and unscaled waits -ln(rho)/(mu n) (BLOCK,)."""
+    k_parent, k_noise, k_accept, k_wait = jax.random.split(key, 4)
+    parent = jax.random.categorical(k_parent, jnp.log(f), shape=(BLOCK,))
+    mutant = jnp.clip(z[parent] + s.sigma * jax.random.normal(k_noise, (BLOCK, 2), z.dtype), 0, s.z_max)
+    wait = jax.random.exponential(k_wait, (BLOCK,), z.dtype) / (s.mu * s.n)
+    return parent, mutant, jax.random.uniform(k_accept, (BLOCK,), z.dtype), wait
+
+
 def replaces(P, z, f, i, m, eps):
-    """Step 4: (replaces, z', f') for mutant m in place of strain i."""
+    """Step 5: (replaces, z', f') for mutant m in place of strain i."""
     alive = f > 0
     z2 = z.at[i].set(m)
     A = P(z2[:, None], z2[None])
@@ -105,41 +130,51 @@ def replaces(P, z, f, i, m, eps):
 
 
 def joins(z, f, m, eps):
-    """Step 5's start: the mutant in the first empty slot at eps, residents at f (1 - eps)."""
+    """Step 6's start: the mutant in the first empty slot at eps, residents at f (1 - eps)."""
     slot = jnp.sum(f > 0)
     return z.at[slot].set(m), (f * (1 - eps)).at[slot].set(eps)
 
 
-def make_event(payoff, s):
-    """event(run, prm, active): one block of attempts and, if a mutant is accepted, step 4 or the start of
-    step 5 (vmap it over runs). Returns the run and whether it needs settle."""
+def make_advance(payoff, s):
+    """advance(run, prm, next_check): blocks of attempts until the run reaches next_check invasions, a mutant
+    has to join (returned as True; the run then holds the joined start of step 6), or the run stops."""
     eps = s.eps
 
-    def event(run, prm, active):
+    def block(run, prm):
         P = lambda y, x: payoff(y, x, prm)
         key, k_block = jax.random.split(run.key)
+        c = scale(P, run.z, run.f, s)
+        stuck = c <= C_MIN
+        c = jnp.maximum(c, C_MIN)
         parent, mutant, u, wait = attempts(k_block, run.z, run.f, s)
-        accepted = u < invasion_fitness(P, run.z, run.f, mutant)
+        fitness = invasion_fitness(P, run.z, run.f, mutant)
+        accepted = u * c < fitness                               # probability max(0, W - Wbar) / c
         k = jnp.argmax(accepted)                                 # the first accepted attempt
         limit = MAX_FAILS - run.fails                            # attempts left before "no invader"
-        found = accepted.any() & (k < limit)
-        used = jnp.where(found, k + 1, jnp.minimum(BLOCK, limit))
+        found = ~stuck & accepted.any() & (k < limit)
+        used = jnp.where(stuck, 0, jnp.where(found, k + 1, jnp.minimum(BLOCK, limit)))
+        counted = jnp.arange(BLOCK) < used
         fails = jnp.where(found, 0, run.fails + used)
 
         ok, z_r, f_r = replaces(P, run.z, run.f, parent[k], mutant[k], eps)
         z_c, f_c = joins(run.z, run.f, mutant[k], eps)
+        join = found & ~ok
         invasions = run.invasions + found
-        reason = jnp.where(~found & (fails >= MAX_FAILS), NO_INVADER,
+        reason = jnp.where(stuck | (~found & (fails >= MAX_FAILS)), NO_INVADER,
                            jnp.where(invasions >= MAX_INVASIONS, CAPPED, RUNNING))
-        new = run._replace(key=key, z=jnp.where(found & ~ok, z_c, jnp.where(found, z_r, run.z)),
-                           f=jnp.where(found & ~ok, f_c, jnp.where(found, f_r, run.f)),
-                           t=run.t + jnp.sum(jnp.where(jnp.arange(BLOCK) < used, wait, 0.0)),
-                           attempts=run.attempts + used, fails=fails, invasions=invasions,
-                           coexistence=run.coexistence + (found & ~ok), reason=reason)
-        new = jax.tree.map(lambda a, b: jnp.where(active, a, b), new, run)
-        return new, active & found & ~ok
+        run = run._replace(key=key, z=jnp.where(join, z_c, jnp.where(found, z_r, run.z)),
+                           f=jnp.where(join, f_c, jnp.where(found, f_r, run.f)),
+                           t=run.t + jnp.sum(jnp.where(counted, wait, 0.0)) / c,
+                           attempts=run.attempts + used, fails=fails,
+                           overshoots=run.overshoots + jnp.sum(counted & (fitness > c)), invasions=invasions,
+                           coexistence=run.coexistence + join, reason=reason)
+        return run, join
 
-    return event
+    def advance(run, prm, next_check):
+        going = lambda c: (c[0].reason == RUNNING) & (c[0].invasions < next_check) & ~c[1]
+        return jax.lax.while_loop(going, lambda c: block(c[0], prm), (run, jnp.array(False)))
+
+    return advance
 
 
 # ---------- many runs ----------
@@ -153,9 +188,9 @@ def simulate(payoff, prm, starts, keys, s, on_chunk=None):
     zero = jnp.zeros(R, jnp.int64)
     runs = Run(key=keys, z=jnp.zeros((R, K + 1, 2)).at[:, 0].set(jnp.asarray(starts, float)),
                f=jnp.zeros((R, K + 1)).at[:, 0].set(1.0), t=jnp.zeros(R), attempts=zero, fails=zero,
-               invasions=zero, coexistence=zero, most_strains=zero + 1, reason=zero)
+               overshoots=zero, invasions=zero, coexistence=zero, most_strains=zero + 1, reason=zero)
     prm = {k: jnp.asarray(v, float) for k, v in prm.items()}
-    event = jax.jit(jax.vmap(make_event(payoff, s)))
+    advance = jax.jit(jax.vmap(make_advance(payoff, s)))
     matrix = jax.jit(jax.vmap(lambda z, prm: payoff(z[:, None], z[None], prm)))
     settle_all = jax.jit(jax.vmap(lambda A, f: settle(A, f, s.eps)))
     dist, move = GROUP_DIST * s.sigma, SETTLE_MOVE * s.sigma
@@ -163,13 +198,12 @@ def simulate(payoff, prm, starts, keys, s, on_chunk=None):
     previous = [groups(runs.z[r], runs.f[r], dist) for r in range(R)]
     next_check = np.full(R, SETTLE_EVERY)
     while True:
-        reason, invasions = np.asarray(runs.reason), np.asarray(runs.invasions)
-        running = reason == RUNNING
-        active = running & (invasions < next_check)
+        running = np.asarray(runs.reason) == RUNNING
+        active = np.flatnonzero(running & (np.asarray(runs.invasions) < next_check))
         if not running.any():
             return results(runs, s)
-        if not active.any():                                     # every running run is at its check
-            reason = reason.copy()
+        if not len(active):                                      # every running run is at its check
+            reason = np.asarray(runs.reason).copy()
             for r in np.flatnonzero(running):
                 now = groups(runs.z[r], runs.f[r], dist)
                 if same_groups(previous[r], now, move):
@@ -180,16 +214,26 @@ def simulate(payoff, prm, starts, keys, s, on_chunk=None):
             if on_chunk:
                 on_chunk(results(runs, s))
             continue
-        runs, need = event(runs, prm, jnp.asarray(active))
-        need = np.flatnonzero(np.asarray(need))
-        if len(need):
-            runs = settle_joined(runs, need, prm, matrix, settle_all)
+        # only the active runs, padded to a power of 2 (few compilations); stopped runs cost nothing
+        rows = pad(active)
+        part, join = advance(jax.tree.map(lambda a: a[rows], runs), {k: v[rows] for k, v in prm.items()},
+                             jnp.asarray(next_check[rows]))
+        n = len(active)
+        runs = jax.tree.map(lambda a, b: a.at[active].set(b[:n]), runs, part)
+        joined = active[np.asarray(join)[:n]]
+        if len(joined):
+            runs = settle_joined(runs, joined, prm, matrix, settle_all)
+
+
+def pad(rows):
+    """rows padded to a power of 2 with copies of its first entry."""
+    size = 1 << (len(rows) - 1).bit_length()
+    return np.concatenate([rows, np.repeat(rows[:1], size - len(rows))])
 
 
 def settle_joined(runs, rows, prm, matrix, settle_all):
-    """Step 5 for runs rows: settle, delete, and stop runs that hold too many strains or did not settle."""
-    size = 1 << (len(rows) - 1).bit_length()                     # padded to a power of 2: few compilations
-    padded = np.concatenate([rows, np.repeat(rows[:1], size - len(rows))])
+    """Step 6 for runs rows: settle, delete, and stop runs that hold too many strains or did not settle."""
+    padded = pad(rows)
     z = np.asarray(runs.z)[padded]
     A = matrix(jnp.asarray(z), {k: v[padded] for k, v in prm.items()})
     f, ok = (np.asarray(a)[:len(rows)] for a in settle_all(A, runs.f[padded]))
@@ -215,4 +259,5 @@ def results(runs, s):
                 label=np.array([classify(sh, m, s.z_max) for sh, m in grouped]),
                 reason=np.array([REASONS[k] for k in np.asarray(runs.reason)]),
                 invasions=np.asarray(runs.invasions), t=np.asarray(runs.t), attempts=np.asarray(runs.attempts),
-                coexistence=np.asarray(runs.coexistence), most_strains=np.asarray(runs.most_strains))
+                overshoots=np.asarray(runs.overshoots), coexistence=np.asarray(runs.coexistence),
+                most_strains=np.asarray(runs.most_strains))
