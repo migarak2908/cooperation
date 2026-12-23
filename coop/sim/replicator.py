@@ -18,7 +18,7 @@ MAX_STEPS = 20_000       # solver steps per solve
 
 def equal_payoff(A, present):
     """Shares at which every present group earns the same payoff: A f - c = 0 over the present groups,
-    sum f = 1 (the bordered system, as in coop/sim/oss.py). Empty slots get share 0. Not finite if the
+    sum f = 1 (the bordered system). Empty slots get share 0. Not finite if the
     system is singular; may be negative if the present groups can't all coexist."""
     n = A.shape[0]
     m = present.astype(A.dtype)

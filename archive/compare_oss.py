@@ -26,7 +26,8 @@ jax.config.update("jax_enable_x64", True)            # before any array is made
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from coop.sim import oss, oss_id
+from coop.sim import oss_id
+from archive import oss
 from coop.sim.models import make_model
 from run_oss_glyphs import B2_INTERVALS, R, SIGMA, THETA_INTERVALS, X_STAR, centres, point, start
 

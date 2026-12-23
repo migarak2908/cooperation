@@ -52,7 +52,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from coop.sim.oss import GROUP_DIST, SETTLE_MOVE, classify, groups, same_groups
+from coop.sim.groups import GROUP_DIST, SETTLE_MOVE, classify, groups, same_groups
 from coop.sim.replicator import equal_payoff, settle
 
 MAX_STRAINS = 8            # strains a run can hold (one more slot holds a joining mutant)
@@ -63,6 +63,8 @@ SETTLE_EVERY = 100         # invasions between settled tests
 GRID_STEPS = (0, 1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 3, 4, 5, 6)
                            # the scale's grid: offsets in each good, in sigma, with both signs (25 x 25);
                            #   the small ones find advantages near a stable level
+
+
 SCALE_MARGIN = 1.5         # c = min(1, SCALE_MARGIN x the largest advantage on the grid)
 C_MIN = 1e-12              # c at or below this (rounding level): no invader
 
@@ -285,6 +287,16 @@ def settled_test(runs, running, previous, dist, move):
             reason[r] = SETTLED
         previous[r] = now
     return runs._replace(reason=jnp.asarray(reason))
+
+
+def describe(s):
+    """The settings, as a sentence for a figure caption."""
+    return (f"OSS after Ito & Dieckmann (2007) (coop/sim/oss_id.py), float64: a mutant invades with probability "
+            f"max(0, W(mutant) - Wbar) (birth rate 1); mutation sd {s.sigma} in each good, mutants clipped to "
+            f"[0, {s.z_max}]; mutation probability {s.mu}, population size {s.n}; new strains start at share 1/n "
+            f"and are deleted below it; at most {MAX_STRAINS} strains; a run stops when its groups (strains within "
+            f"{GROUP_DIST:g} sd, single linkage) are unchanged over {SETTLE_EVERY} invasions, when no nearby mutant "
+            f"can invade, after {MAX_FAILS:,} failed attempts in a row, or after {MAX_INVASIONS} invasions.")
 
 
 def results(runs, s):

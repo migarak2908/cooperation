@@ -1,11 +1,11 @@
-"""OSS runs (coop/sim/oss.py) over the benefit interaction p and the starting allocation s0 = (x1 - x2)/(x1 + x2),
+"""OSS runs (coop/sim/oss_id.py) over the benefit interaction p and the starting allocation s0 = (x1 - x2)/(x1 + x2),
 at q = 0.8 where the balanced allocation is not convergence stable (q < p). Same b1', b2', flat benefit and
 starting total 2x* as the individual-based outcome grid (paper/run_outcome_grid.py): every run starts as one
 strain at (x*(1 + s0), x*(1 - s0)). float64, REPLICATES runs per (p, s0), advanced together in batches of
-whole cells (--batch runs at most; 17,600 at once needs about 14 GB of GPU memory).
+whole cells (--batch runs at most).
 
 Saves OUT_DIR/oss_start_grid.npz (one row per finished run: p, s0, replicate, label, reason, invasions) after
-every chunk of invasions; a (p, s0) whose replicates have all stopped is skipped on a rerun. At the end writes
+every settled test; a (p, s0) whose replicates have all stopped is skipped on a rerun. At the end writes
 OUT_DIR/oss_start_grid.csv, one row per (p, s0) with the counts, and OUT_DIR/oss_start_grid_caption.txt.
 Replicate r of (p, s0) has random key fold_in(fold_in(seed, cell), r), cell being its place in the full grid,
 so a cell's runs are the same whichever cells run with it.
@@ -34,7 +34,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from coop.sim import oss
+from coop.sim import oss_id
 from coop.sim.models import make_model
 from run_outcome_grid import B1, B2, X_STAR
 
@@ -45,7 +45,7 @@ S0_VALUES = [0, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1]
 REPLICATES = 100
 SIGMA = 0.005
 SEED = 0
-BATCH = 4000                                        # runs per batch (about 3 GB of GPU memory in float64)
+BATCH = 4000                                        # runs per batch
 DOL = ("division of labour", "division of labour + generalists")
 
 
@@ -123,16 +123,12 @@ def write_csv(rows, path, grid, R):
 def write_caption(path, grid, s, R):
     n_runs = len(grid.p) * len(grid.s0) * R
     with open(path, "w") as fh:
-        fh.write(f"OSS (coop/sim/oss.py), quadratic model with flat benefit, b1' = {B1}, b2' = {B2}, q = {Q}; "
+        fh.write(f"Quadratic model with flat benefit, b1' = {B1}, b2' = {B2}, q = {Q}; "
                  f"x* = {X_STAR:.4f}.\n"
                  f"Each run starts as one strain at (x*(1 + s0), x*(1 - s0)), total 2x* = {2 * X_STAR:.4f}.\n"
                  + p_and_s0(grid) +
-                 f"{R} replicates per (p, s0) ({n_runs} runs). Mutation sd {s.sigma} in each good, investments in "
-                 f"[0, {s.z_max}]; {s.n_proposals} candidate mutants per invasion; at most {s.max_strains} strains; "
-                 f"invasion fitness at or below {s.s_min:g} counts as 0; at most {s.max_invasions} invasions; "
-                 f"float64.\n"
-                 f"A run stops when no candidate can invade, when its groups (strains within {s.group_dist:g} sd, "
-                 f"single linkage) stay the same over {oss.SETTLE_WINDOW} invasions, or at the invasion cap.\n"
+                 f"{R} replicates per (p, s0) ({n_runs} runs).\n"
+                 f"{oss_id.describe(s)}\n"
                  f"Division of labour counts runs labelled 'division of labour' and 'division of labour + "
                  f"generalists'.\n")
 
@@ -147,7 +143,7 @@ def p_and_s0(grid):
 
 
 def run_batch(cells, grid, R, saved, path, model, s, t0):
-    """Runs R replicates of each (p, s0) in cells, saving after every chunk; returns the saved rows."""
+    """Runs R replicates of each (p, s0) in cells, saving after every settled test; returns the saved rows."""
     p_run = np.repeat([c[0] for c in cells], R)
     s0_run = np.repeat([c[1] for c in cells], R)
     rep = np.tile(np.arange(R), len(cells))
@@ -169,7 +165,7 @@ def run_batch(cells, grid, R, saved, path, model, s, t0):
         os.replace(part, path)
         print(f"  {time.time() - t0:6.0f} s: {int(fin.sum())} of {len(fin)} runs in this batch finished", flush=True)
 
-    oss.simulate(model.payoff, prm, starts, keys, s, on_chunk=save)
+    save(oss_id.simulate(model.payoff, prm, starts, keys, s, on_chunk=save))     # and the runs that stopped last
     return rows
 
 
@@ -192,8 +188,9 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     model = make_model("quadratic", flat_benefit=True)
-    s = oss.Settings(sigma=args.mutation_std, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
-    check_settings(args.out_dir, grid, dict(q=Q, b1=B1, b2=B2, replicates=R, sigma=args.mutation_std, seed=SEED))
+    s = oss_id.Settings(sigma=args.mutation_std, z_max=model.settings["x_max"])
+    check_settings(args.out_dir, grid, dict(algorithm="oss_id", q=Q, b1=B1, b2=B2, replicates=R,
+                                            sigma=args.mutation_std, seed=SEED))
     path = os.path.join(args.out_dir, f"{grid.name}.npz")
     saved = load(path)
     done = done_cells(saved, R)

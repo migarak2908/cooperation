@@ -4,7 +4,7 @@ over the p_q_near_one sweep (b1' = 1.522, b2' = 1.5), 64-bit, from two starts, i
     settled only:   settled_shares on,  share_speed off
     speed only:     settled_shares off, share_speed on
     both (default): settled_shares on,  share_speed on
-Each run's final groups are labelled with coop.sim.oss.classify. Prints, per start: the count of each label
+Each run's final groups are labelled with coop.sim.groups.classify. Prints, per start: the count of each label
 in each version, the grid points whose label differs from the old engine's (up to 20 listed), the runs not
 converged and the settled-shares counters; and each version's wall time. Saves nothing.
 
@@ -24,7 +24,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from coop.sim import engine, models, sweeps
-from coop.sim.oss import classify
+from coop.sim.groups import classify
 from run_simulation import settings_for
 
 STARTS = ((0.11, 0.05), (0.1305, 0.1305))

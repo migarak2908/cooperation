@@ -1,5 +1,5 @@
 """Journal figure: one panel of an OSS sweep (DIR/oss.npz from run_oss_sweep.py), every grid cell coloured
-by the OSS outcome label (coop.sim.oss.classify). With several replicates a cell shows its most common label
+by the OSS outcome label (coop.sim.groups.classify). With several replicates a cell shows its most common label
 (ties: the first in LABELS); the number of cells whose replicates disagree is printed, and --replicate K
 plots one replicate. Same size and style as paper/pq_outcomes.py, with the lines q = p, q = (p + 1)/2 (and, with --extra-line, q = (3p - 1)/2) on
 a (p, q) grid; the legend sits below the axes. Plots saved data only. Saves oss_outcomes_<panel>[_rK].pdf
@@ -129,8 +129,7 @@ def main():
     print(f"\nfor the caption: OSS, {r['model']}, {a} = {a_values[i]:g}, {b} = {b_values[j]:g}, start "
           f"({r['start'][0]:g}, {r['start'][1]:g}), sigma = {float(r['sigma']):g}, {x_name} from {x[0]:g} to "
           f"{x[-1]:g} and {y_name} from {y[0]:g} to {y[-1]:g} ({len(x)} x {len(y)}), {r['label'].shape[-1]} "
-          f"replicates, at most {int(r['max_invasions'])} invasions, N = {int(r['n_proposals'])} proposals, "
-          f"K = {int(r['max_strains'])} strains\n")
+          f"replicates. {r['caption']}\n")
 
     tag = f"{a}-{a_values[i]:g}_{b}-{b_values[j]:g}" + ("" if args.replicate is None else f"_r{args.replicate}")
     figure(cat, x, y, (x_name, y_name), os.path.join(os.path.dirname(os.path.abspath(args.results)), f"oss_outcomes_{tag}"), args.extra_line)

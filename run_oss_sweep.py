@@ -1,4 +1,4 @@
-"""Run the OSS (coop/sim/oss.py) over a parameter sweep (coop/sim/sweeps.py), like run_simulation.py does
+"""Run the OSS (coop/sim/oss_id.py) over a parameter sweep (coop/sim/sweeps.py), like run_simulation.py does
 with the engine: every panel and grid point, R replicates each, all from one start.
 
 Runs go in batches; each finished batch is saved as its own file in the output folder and skipped on a
@@ -19,11 +19,13 @@ import time
 from dataclasses import asdict
 
 import jax
+
+jax.config.update("jax_enable_x64", True)            # before any array is made
 import numpy as np
 
-from coop.sim import models, oss, sweeps
+from coop.sim import models, oss_id, sweeps
 
-SAVED = ["label", "reason", "invasions", "merges", "multiple_equilibria", "no_equilibrium", "first_two_groups",
+SAVED = ["label", "reason", "invasions", "t", "attempts", "overshoots", "coexistence", "most_strains",
          "n_groups", "group_share", "group_mean", "z", "f"]
 
 
@@ -40,7 +42,7 @@ def parse_args():
     ap.add_argument("--start", metavar="X1,X2", help="where every run starts (default: the sweep's one start)")
     ap.add_argument("--replicates", type=int, default=3)
     ap.add_argument("--batch", type=int, default=2000, help="runs advanced together (lower it if memory runs out)")
-    ap.add_argument("--mutation-std", type=float, default=oss.Settings.sigma)
+    ap.add_argument("--mutation-std", type=float, default=oss_id.Settings.sigma)
     ap.add_argument("--seed", type=int, default=0)
     return vars(ap.parse_args())
 
@@ -73,10 +75,10 @@ def main():
     else:
         raise SystemExit(f"sweep {sweep.name!r} has no single start: give --start X1,X2")
 
-    s = oss.Settings(sigma=args["mutation_std"], z_max=model.settings["x_max"])
+    s = oss_id.Settings(sigma=args["mutation_std"], z_max=model.settings["x_max"])
     n, R, out = args["n"], args["replicates"], args["out"]
     os.makedirs(out, exist_ok=True)
-    check_settings(out, dict(model=model.tag, **sweeps.describe(sweep, n), start=list(start), replicates=R,
+    check_settings(out, dict(algorithm="oss_id", model=model.tag, **sweeps.describe(sweep, n), start=list(start), replicates=R,
                              batch=args["batch"], mutation_std=s.sigma, seed=args["seed"]))
 
     shape, _, prm = sweeps.layout(sweep, n, 1)
@@ -95,7 +97,7 @@ def main():
             continue
         idx = np.arange(b * args["batch"], min((b + 1) * args["batch"], total))
         keys = jax.vmap(lambda i: jax.random.fold_in(jax.random.key(args["seed"]), i))(idx)
-        res = oss.simulate(model.payoff, {k: v[idx] for k, v in prm.items()}, np.tile(start, (len(idx), 1)), keys, s)
+        res = oss_id.simulate(model.payoff, {k: v[idx] for k, v in prm.items()}, np.tile(start, (len(idx), 1)), keys, s)
         part = batch_file(b).removesuffix(".npz") + ".part.npz"
         np.savez(part, **{k: res[k] for k in SAVED})
         os.replace(part, batch_file(b))
@@ -109,7 +111,7 @@ def main():
     arrays = {k: np.concatenate([d[k] for d in parts]).reshape(shape + parts[0][k].shape[1:]) for k in SAVED}
     path = os.path.join(out, "oss.npz")
     np.savez(path, **arrays, describe=json.dumps(sweeps.describe(sweep, n)), model=model.tag, start=np.array(start),
-             seed=args["seed"], **asdict(s))
+             seed=args["seed"], caption=oss_id.describe(s), **asdict(s))
     print(f"{time.time() - t0:.0f} s this session; saved {path}")
     print("labels: " + ", ".join(f"{k} {int((arrays['label'] == k).sum())}" for k in np.unique(arrays["label"])))
     print("stop reasons: " + ", ".join(f"{k} {int((arrays['reason'] == k).sum())}" for k in np.unique(arrays["reason"])))

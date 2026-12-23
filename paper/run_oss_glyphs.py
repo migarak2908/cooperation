@@ -1,4 +1,4 @@
-"""OSS runs (coop/sim/oss.py) on a (theta, b2') grid for the glyph figure (paper/plot_oss_glyphs.py).
+"""OSS runs (coop/sim/oss_id.py) on a (theta, b2') grid for the glyph figure (paper/plot_oss_glyphs.py).
 
 Points sit at angle theta around p = q = 1 and at b2':
     p = 1 + R cos(theta),  q = 1 + R sin(theta),  b1' = 1 + 2 X_STAR (2 b2' - 1)
@@ -33,7 +33,7 @@ jax.config.update("jax_enable_x64", True)            # before any array is made
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from coop.sim import oss
+from coop.sim import oss_id
 from coop.sim.models import make_model
 
 # ---------- settings ----------
@@ -96,7 +96,7 @@ def save(rows, path):
 
 def write_caption(path, s0, s):
     with open(path, "w") as fh:
-        fh.write(f"OSS (coop/sim/oss.py), quadratic model with flat benefit. Points at angle theta around "
+        fh.write(f"Quadratic model with flat benefit. Points at angle theta around "
                  f"p = q = 1: p = 1 + {R} cos(theta), q = 1 + {R} sin(theta), theta from 45 to 405 degrees; "
                  f"b1' = 1 + 2 x* (2 b2' - 1) with x* = {X_STAR}, so the balanced singular point is x* at every "
                  f"point.\n"
@@ -105,9 +105,8 @@ def write_caption(path, s0, s):
                  f"in b2' (at lo + (i + 0.5)(hi - lo)/n, none on a boundary).\n"
                  f"Each run starts as one strain at (x*(1 + s0), x*(1 - s0)) with s0 = {s0:g}: "
                  f"({start(s0)[0]:.4f}, {start(s0)[1]:.4f}).\n"
-                 f"{REPLICATES} replicates per point. Mutation sd {s.sigma} in each good, investments in [0, {s.z_max}]; "
-                 f"{s.n_proposals} candidate mutants per invasion; at most {s.max_strains} strains; invasion fitness "
-                 f"at or below {s.s_min:g} counts as 0; at most {s.max_invasions} invasions; float64.\n")
+                 f"{REPLICATES} replicates per point.\n"
+                 f"{oss_id.describe(s)}\n")
 
 
 def main():
@@ -120,8 +119,8 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
     name = os.path.join(args.out_dir, f"oss_glyphs_s{args.s0:g}")
     model = make_model("quadratic", flat_benefit=True)
-    s = oss.Settings(sigma=SIGMA, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
-    check_settings(f"{name}_settings.json", dict(R=R, x_star=X_STAR, theta=THETA_INTERVALS, b2=B2_INTERVALS,
+    s = oss_id.Settings(sigma=SIGMA, z_max=model.settings["x_max"])
+    check_settings(f"{name}_settings.json", dict(algorithm="oss_id", R=R, x_star=X_STAR, theta=THETA_INTERVALS, b2=B2_INTERVALS,
                                                  s0=args.s0, replicates=REPLICATES, sigma=SIGMA, seed=SEED))
     points = [(t, b) for t in centres(THETA_INTERVALS) for b in centres(B2_INTERVALS)]
 
@@ -150,7 +149,7 @@ def main():
         root = jax.random.key(SEED)
         keys = jax.vmap(lambda i, r: jax.random.fold_in(jax.random.fold_in(root, i), r))(idx, rep)
         prm = dict(b1=b1, b2=b2s, p=p, q=q)
-        res = oss.simulate(model.payoff, prm, np.tile(start(args.s0), (len(idx), 1)), keys, s)
+        res = oss_id.simulate(model.payoff, prm, np.tile(start(args.s0), (len(idx), 1)), keys, s)
 
         for j in range(len(idx)):
             n = res["n_groups"][j]

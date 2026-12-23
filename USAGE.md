@@ -192,7 +192,7 @@ widths, `letter()` for panel labels):
 ```
 run_simulation.py         adaptive dynamics over a sweep -> results_<tag>.npz
 run_individual_sim.py     individual-based simulation -> .npz
-run_oss.py                oligomorphic stochastic simulation -> .npz
+run_oss.py                oligomorphic stochastic simulation (coop/sim/oss_id.py), one parameter set -> .npz
 run_oss_sweep.py          the OSS over a sweep (like run_simulation.py), batched and resumable -> DIR/oss.npz
 analyse_individual.py     figures from individual-based files
 coop/
@@ -200,7 +200,8 @@ coop/
     models.py             payoff models and their checks
     sweeps.py             parameter sweeps
     engine.py             the adaptive dynamics (Settings, simulate)
-    oss.py                the oligomorphic stochastic simulation (Settings, simulate)
+    oss_id.py             the oligomorphic stochastic simulation after Ito & Dieckmann 2007 (Settings, simulate)
+    groups.py             groups of strains and the outcome labels (classify), for the OSS
     replicator.py         shares of coexisting groups: equal payoffs, and the replicator equation run until it settles (Diffrax)
   analysis/               reading files, measures and figures (numpy and matplotlib only)
     results.py            saving and loading results files
