@@ -56,7 +56,7 @@ from coop.sim.oss import GROUP_DIST, SETTLE_MOVE, classify, groups, same_groups
 from coop.sim.replicator import equal_payoff, settle
 
 MAX_STRAINS = 8            # strains a run can hold (one more slot holds a joining mutant)
-BLOCK = 4096               # mutation attempts drawn together
+BLOCK = 512                # mutation attempts drawn together
 MAX_FAILS = 1_000_000      # failed (scaled) attempts in a row: "no invader"
 MAX_INVASIONS = 3000       # "capped"
 SETTLE_EVERY = 100         # invasions between settled tests
