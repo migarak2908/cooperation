@@ -12,8 +12,8 @@ Translation to this game:
 One run:
   1. start: one strain with share 1, t = 0
   2. for the current population, the scale c = min(1, SCALE_MARGIN x the largest W(y) - Wbar over a grid
-     of strategies y around every strain: offsets -GRID_REACH to +GRID_REACH sigma in steps of sigma in each
-     good, clipped to [0, z_max]); if c <= C_MIN no nearby mutant has an advantage and the run stops
+     of strategies y around every strain: offsets 0, +-sigma/64, ..., +-sigma/2, +-1, ..., +-6 sigma in each
+     good (GRID_STEPS), clipped to [0, z_max]); if c <= C_MIN no nearby mutant has an advantage and the run stops
      ("no invader")
   3. mutation attempt: parent i with probability f_i; mutant = z_i + Normal(0, sigma) in each good, clipped
      to [0, z_max]; t += -ln(rho)/(mu n c), rho uniform on (0, 1), for every attempt
@@ -57,7 +57,8 @@ BLOCK = 4096               # mutation attempts drawn together
 MAX_FAILS = 1_000_000      # failed (scaled) attempts in a row: "no invader"
 MAX_INVASIONS = 3000       # "capped"
 SETTLE_EVERY = 100         # invasions between settled tests
-GRID_REACH = 6             # the scale's grid: offsets -6 to +6 sigma in steps of sigma in each good ...
+# the scale's grid: offsets in each good, in sigma; the small ones find advantages near a stable level ...
+GRID_STEPS = (0, 1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 3, 4, 5, 6)
 SCALE_MARGIN = 1.5         # ... and c = min(1, 1.5 x the largest advantage on it)
 C_MIN = 1e-12              # c at or below this (rounding level): no invader
 
@@ -101,9 +102,9 @@ def invasion_fitness(P, z, f, y):
 
 def scale(P, z, f, s):
     """Step 2: c = min(1, SCALE_MARGIN x the largest W(y) - Wbar on the grid around every strain)."""
-    steps = s.sigma * jnp.arange(-GRID_REACH, GRID_REACH + 1, dtype=z.dtype)
+    steps = s.sigma * jnp.array(sorted({sign * x for x in GRID_STEPS for sign in (-1, 1)}), z.dtype)   # 25
     grid = jnp.stack(jnp.meshgrid(steps, steps), axis=-1).reshape(-1, 2)
-    y = jnp.clip(z[:, None, :] + grid[None], 0, s.z_max)                 # (K + 1, 169, 2)
+    y = jnp.clip(z[:, None, :] + grid[None], 0, s.z_max)                 # (K + 1, 625, 2)
     advantage = jnp.where((f > 0)[:, None], invasion_fitness(P, z, f, y), -jnp.inf)
     return jnp.minimum(1.0, SCALE_MARGIN * advantage.max())
 
