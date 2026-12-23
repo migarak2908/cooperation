@@ -48,6 +48,22 @@ def points():
     return [(t, b) for t in thetas for b in b2s]
 
 
+def progress(algorithm, s0):
+    """Prints, after every settled test: runs stopped and why, invasions of the runs still going, time."""
+    t0 = time.time()
+
+    def show(res):
+        reasons = res["reason"]
+        going = reasons == "running"
+        stopped = ", ".join(f"{r} {int((reasons == r).sum())}" for r in sorted(set(reasons[~going])))
+        inv = res["invasions"][going]
+        print(f"  {algorithm}, s0 = {s0:g}: {int((~going).sum())}/{len(reasons)} stopped ({stopped or 'none'}); "
+              + (f"still going: invasions median {int(np.median(inv))}, max {int(inv.max())}; " if going.any() else "")
+              + f"{time.time() - t0:.0f} s", flush=True)
+
+    return show
+
+
 def run_batch(algorithm, pts, s0, replicates, model):
     """Every replicate of the points pts from start s0; returns the CSV rows."""
     idx = np.repeat(np.arange(len(pts)), replicates)
@@ -60,9 +76,10 @@ def run_batch(algorithm, pts, s0, replicates, model):
     starts = np.tile(start(s0), (len(idx), 1))
     if algorithm == "oss":
         s = oss.Settings(sigma=SIGMA, z_max=model.settings["x_max"], s_min=oss.S_MIN_X64)
-        res = oss.simulate(model.payoff, prm, starts, keys, s)
+        res = oss.simulate(model.payoff, prm, starts, keys, s, on_chunk=progress(algorithm, s0))
     else:
-        res = oss_id.simulate(model.payoff, prm, starts, keys, oss_id.Settings(sigma=SIGMA, z_max=model.settings["x_max"]))
+        res = oss_id.simulate(model.payoff, prm, starts, keys, oss_id.Settings(sigma=SIGMA, z_max=model.settings["x_max"]),
+                              on_chunk=progress(algorithm, s0))
     rows = []
     for j in range(len(idx)):
         n = res["n_groups"][j]
