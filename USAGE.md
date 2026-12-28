@@ -198,6 +198,7 @@ widths, `letter()` for panel labels):
 | `compare_engine_shares.py [--n 41]` | none (runs the engine four times; needs jax, diffrax) | prints, for the p_q_near_one sweep from two starts, how the final labels change with settled shares and share speed switched on and off, against the old engine |
 | `plot_basin_maps.py [--dir DIR]` | those files | `basin_maps.pdf/.png` and `basin_maps_caption.txt` |
 | `oss_outcomes.py DIR/oss.npz [--panel b2=1.5] [--replicate K]` | `oss.npz` from `run_oss_sweep.py` | one panel's grid coloured by OSS label (most common over replicates), as `pq_outcomes.py`, legend below; `oss_outcomes_<panel>.pdf/.png` next to it |
+| `run_oss_leans.py --out-dir DIR [--test] [--workers N]` | none (runs `coop/sim/oss_numba.py` on all CPU cores) | `DIR/oss_leans.csv`: OSS outcome of every run on a (θ, b2') grid from a clear and a near-balanced lean, saved every minute and resumable; prints the outcomes per point |
 
 ## Adding things
 
@@ -220,6 +221,8 @@ coop/
     sweeps.py             parameter sweeps
     engine.py             the adaptive dynamics (Settings, simulate)
     oss_id.py             the oligomorphic stochastic simulation: Ito & Dieckmann 2007's algorithm, Fermi-rule invasion probability (Settings, simulate)
+    oss_numba.py          the same OSS one run at a time on a CPU core, in Numba (run_one)
+    numba_payoff.py       the quadratic payoff (flat benefit) in Numba, for run_individual_sim.py and oss_numba.py
     groups.py             groups of strains and the outcome labels (classify), for the OSS
     replicator.py         shares of coexisting groups: equal payoffs, and the replicator equation run until it settles (Diffrax)
   analysis/               reading files, measures and figures (numpy and matplotlib only)

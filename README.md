@@ -81,6 +81,8 @@ python analyse_individual.py sim.npz                                            
 | `coop/sim/sweeps.py` | parameter sweeps: which parameters are panels and which form the grid |
 | `coop/sim/engine.py` | the adaptive dynamics, for any model and sweep |
 | `coop/sim/oss_id.py` | the oligomorphic stochastic simulation, many runs at once |
+| `coop/sim/oss_numba.py` | the same OSS one run at a time on a CPU core, in Numba (used by `paper/run_oss_leans.py`) |
+| `coop/sim/numba_payoff.py` | the quadratic payoff in Numba, shared by the one-at-a-time simulations |
 | `coop/analysis/results.py` | saving and loading results files |
 | `coop/analysis/specialisation.py` | how specialised runs end up, and what their groups split into |
 | `coop/analysis/individual.py` | loading individual-based files, and their population plot and video |

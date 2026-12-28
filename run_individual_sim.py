@@ -36,6 +36,8 @@ from math import exp, sqrt
 import numpy as np
 from numba import njit
 
+from coop.sim.numba_payoff import payoff
+
 POP_SIZE = 10_000
 TRAITS = 2
 GENERATIONS = 75_000                 # units of time; one is N updates
@@ -51,16 +53,6 @@ FULL_REFUSE_GB = 4                   # --record full: refuse a history bigger th
 FULL_WARN_GB = 1
 
 DEFAULT_PRM = {"b1": 7 / 4.6, "b2": 1.5, "p": 0.98, "q": 0.984}
-
-
-@njit(nogil=True)
-def payoff(y1, y2, x1, x2, b1, b2, p, q):
-    """Payoff of strategy (y1, y2) against a partner (x1, x2)."""
-    m = (((x1 + y1)**p + (x2 + y2)**p) / 2)**(1/p)
-    if b2 > 0:
-        m = min(m, b1 / (2*b2))              # benefit flat past its peak
-    c = ((y1**q + y2**q) / 2)**(1/q)
-    return b1*m - b2*m**2 - c + c**2
 
 
 def payoff_range(prm, x_max, n=21):
