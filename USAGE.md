@@ -107,19 +107,28 @@ Read it with `coop.analysis.results.load(name)`, and measure how specialised the
 A population of `POP_SIZE` individuals, each with two traits (its investment in each good), updated
 one at a time in Numba. One update: a focal individual i, picked uniformly at random, gets payoff P_i
 from one interaction with a random partner (never itself); another random individual j gets P_j from its
-own random partner; i takes j's whole strategy with probability 1 / (1 + exp(−K (P_j − P_i))) (the Fermi
-rule, K = `--K`). Whether or not it copied, with probability `MUTATION_PROB` both of i's traits mutate in
+own random partner; i takes j's whole strategy with a probability set by gap = P_j − P_i and the rule
+(`--rule`):
+
+| Rule | Copy probability | Strength |
+|---|---|---|
+| `fermi` (default) | 1 / (1 + exp(−K gap)) | K (`--K`, default 5) |
+| `doebeli` | max(0, gap) / α, Doebeli, Hauert & Killingback (2004) | 1 / α |
+| `linear` | (1 + gap / α) / 2, the local update of Traulsen, Claussen & Hauert (2005) | 1 / α |
+
+α is the largest minus the smallest payoff over every own and partner strategy on a 21 × 21 grid of
+[0, `X_MAX`]². Whether or not it copied, with probability `MUTATION_PROB` both of i's traits mutate in
 one event: steps σ z1 and σ (ρ z1 + √(1−ρ²) z2), z1, z2 standard normal, so each trait gets sd σ and the
 two steps have correlation ρ (`--rho`); ρ > 0 favours changes in total investment, ρ < 0 in allocation.
 Traits are clipped to [0, `X_MAX`]. Time is updates / N, so each individual is updated once per unit of
-time on average. This follows Doebeli, Hauert & Killingback (2004), except for the two goods and the
-Fermi rule, under which a lower payoff can also be copied. The payoff is the quadratic model with the
-flat benefit. Settings are at the top of the script.
+time on average. This follows Doebeli, Hauert & Killingback (2004), except for the two goods and, with
+`fermi` or `linear`, the copying rule, under which a lower payoff can also be copied. The payoff is the
+quadratic model with the flat benefit. Settings are at the top of the script.
 
 Replicates run in parallel threads (`--workers`), each with its own random generator from the seed, so
 the output does not depend on the number of workers. One run of 75,000 units at N = 10,000 takes about
-3 minutes on one core. `tests/ibs_takeoff.py` checks the update rule against the take-off probability of
-a single mutant.
+3 minutes on one core (a little less with `doebeli` or `linear`). `tests/ibs_takeoff.py` checks each rule
+against the take-off probability of a single mutant.
 
 ```
 python run_individual_sim.py                                     # individual_sim.npz
@@ -129,7 +138,8 @@ python run_individual_sim.py --b1 1.1 --b2 0.8 --p 0.5 --q 0.6 --replicates 3 --
 | Flag | Default | Effect |
 |---|---|---|
 | `--b1`, `--b2`, `--p`, `--q` | 7/4.6, 1.5, 0.98, 0.984 | payoff parameters |
-| `--K` | 5 | selection strength of the Fermi rule |
+| `--rule` | `fermi` | copying rule: `fermi`, `doebeli` or `linear` |
+| `--K` | 5 | selection strength, `fermi` only (an error with another rule) |
 | `--generations` | 75,000 | units of time; one is N updates |
 | `--start X1 X2` | 0.1 0.4 | every individual's starting traits |
 | `--start-sd`, `--start-rho` | 0, 0 | start each individual at `--start` plus normal deviations (sd, correlation), clipped to [0, `X_MAX`] |
@@ -141,7 +151,8 @@ python run_individual_sim.py --b1 1.1 --b2 0.8 --p 0.5 --q 0.6 --replicates 3 --
 | `--workers` | CPU cores | replicates run at once |
 | `--seed`, `--out` | 0, `individual_sim.npz` | |
 
-The file always has `pop0`, `final` (the last population, in full) and every setting. With
+The file always has `pop0`, `final` (the last population, in full) and every setting, including `rule`,
+`K` (nan unless `fermi`) and `alpha` (nan for `fermi`). With
 `--record full` the script warns above 1 GB of history and refuses above 4 GB.
 
 ## analyse_individual.py
@@ -217,6 +228,6 @@ coop/
     individual.py         loading individual-based files; population plot and video
     regimes.py            what theory expects of an individual-based run (its caption)
 paper/                    the paper's figures and the runs behind them (style.py: shared settings)
-tests/ibs_takeoff.py      checks run_individual_sim.py against a single mutant's take-off probability
+tests/ibs_takeoff.py      checks run_individual_sim.py's copying rules against a single mutant's take-off probability
 archive/                  code no longer in use (see archive/README.md)
 ```

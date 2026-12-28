@@ -109,6 +109,15 @@ def expectation(b1, b2, p, q, start, start_sd=0.0, x_max=0.5):
     return out
 
 
+def rule(d):
+    """The copying rule of a run_individual_sim.py file, with its K or alpha."""
+    if "rule" not in d:                                                # older files
+        return f"K {float(d['K']) if 'K' in d else float(d.get('selection', 1.0)):g}"
+    if str(d["rule"]) == "fermi":
+        return f"fermi, K {float(d['K']):g}"
+    return f"{d['rule']}, alpha {float(d['alpha']):.3g}"
+
+
 def caption(d, name=None, replicate=None):
     """Caption lines for a loaded run_individual_sim.py file d, and its expectation."""
     get = lambda k, default: float(d[k]) if k in d else default      # older files lack some settings
@@ -120,7 +129,7 @@ def caption(d, name=None, replicate=None):
            + (f" sd {sd:g}" if sd > 0 else "")
            + f", mutation {float(d['mutation_prob']):g} x sd {float(d['mutation_std']):g}"
            + (f", rho {get('rho', 0.0):g}" if get("rho", 0.0) else "")
-           + f", K {get('K', get('selection', 1.0)):g}, N {int(d['pop_size'])}")
+           + f", {rule(d)}, N {int(d['pop_size'])}")
     if name or replicate is not None:
         head = " ".join(filter(None, [name, f"[replicate {replicate}]" if replicate is not None else None])) + ": " + head
     lines = [head, run, "; ".join(filter(None, [e["total"], e["allocation"]])),

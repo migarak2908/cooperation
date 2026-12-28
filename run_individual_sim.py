@@ -5,7 +5,12 @@ N individuals, each with a strategy (x1, x2). One update:
   1. pick a focal individual i uniformly at random (independently each update)
   2. i meets a random partner (not i) and gets payoff P_i
   3. pick another random individual j (not i); j meets its own random partner (not j) and gets payoff P_j
-  4. i takes j's whole strategy with probability 1 / (1 + exp(-K (P_j - P_i))) (the Fermi rule, --K)
+  4. i takes j's whole strategy with a probability set by gap = P_j - P_i and the rule (--rule):
+       fermi    1 / (1 + exp(-K gap))     (--K)
+       doebeli  max(0, gap) / alpha       Doebeli, Hauert & Killingback (2004)
+       linear   (1 + gap / alpha) / 2     the local update of Traulsen, Claussen & Hauert (2005)
+     alpha is the largest minus the smallest payoff over every own and partner strategy on a 21 x 21
+     grid of [0, X_MAX]^2
   5. whether or not it copied, with probability mu both goods of i mutate in one event, by sigma z1 and
      sigma (rho z1 + sqrt(1 - rho^2) z2), z1, z2 standard normal, then are clipped to [0, X_MAX]; rho > 0
      gives more variation in the total investment, rho < 0 more in the allocation between the goods
@@ -13,7 +18,8 @@ Every update sees the population as the previous one left it. Time is updates / 
 updated once per unit of time on average.
 
 This follows Doebeli, Hauert & Killingback (2004) (N = 10,000, mu = 0.01, sigma = 0.005, one interaction
-per payoff), except for the two goods and the Fermi rule, under which a lower payoff can also be copied.
+per payoff), except for the two goods and, with fermi or linear, the copying rule, under which a lower
+payoff can also be copied.
 
 Replicates run in parallel threads (--workers), each with its own random generator.
 --record full keeps the whole population every --record-every units of time; --record summary keeps
@@ -37,6 +43,7 @@ RECORD_EVERY = 100                   # save the population every this many units
 MUTATION_PROB = 0.01                 # per update: both goods of the focal individual mutate in one event
 MUTATION_STD = 0.005
 K = 5.0                              # selection strength of the Fermi rule
+RULES = {"fermi": 0, "doebeli": 1, "linear": 2}
 X_MAX = 0.5
 START = (0.1, 0.4)                   # every individual's (trait 1, trait 2) at time 0
 HIST_BINS = 50                       # --record summary: bins of the u and v histograms
@@ -56,6 +63,24 @@ def payoff(y1, y2, x1, x2, b1, b2, p, q):
     return b1*m - b2*m**2 - c + c**2
 
 
+def payoff_range(prm, x_max, n=21):
+    """Largest payoff minus smallest, over every own and partner strategy in [0, x_max]^2 (n x n grid)."""
+    v = np.linspace(0, x_max, n)
+    grid = [(a, b) for a in v for b in v]
+    payoffs = [payoff(*own, *partner, prm["b1"], prm["b2"], prm["p"], prm["q"]) for own in grid for partner in grid]
+    return max(payoffs) - min(payoffs)
+
+
+@njit(nogil=True)
+def copy_probability(gap, rule, strength):
+    """Probability that the focal individual copies one whose payoff is gap higher."""
+    if rule == 0:
+        return 1 / (1 + exp(-strength * gap))
+    if rule == 1:
+        return min(max(strength * gap, 0.0), 1.0)
+    return min(max((1 + strength * gap) / 2, 0.0), 1.0)
+
+
 @njit(nogil=True)
 def other(rng, N, i):
     """A random index from 0 to N - 1 that isn't i."""
@@ -64,7 +89,7 @@ def other(rng, N, i):
 
 
 @njit(nogil=True)
-def advance(rng, pop, time, b1, b2, p, q, K, mu, sigma, rho, x_max):
+def advance(rng, pop, time, b1, b2, p, q, rule, strength, mu, sigma, rho, x_max):
     """time * N updates of pop (N, 2), in place."""
     N = len(pop)
     for _ in range(time * N):
@@ -73,7 +98,7 @@ def advance(rng, pop, time, b1, b2, p, q, K, mu, sigma, rho, x_max):
         a, b = other(rng, N, i), other(rng, N, j)          # their partners
         Pi = payoff(pop[i, 0], pop[i, 1], pop[a, 0], pop[a, 1], b1, b2, p, q)
         Pj = payoff(pop[j, 0], pop[j, 1], pop[b, 0], pop[b, 1], b1, b2, p, q)
-        if rng.random() < 1 / (1 + exp(-K * (Pj - Pi))):
+        if rng.random() < copy_probability(Pj - Pi, rule, strength):
             pop[i, 0], pop[i, 1] = pop[j, 0], pop[j, 1]
         if rng.random() < mu:
             z1 = rng.standard_normal()
@@ -116,7 +141,7 @@ def start_population(rng, start, sd, rho, pop_size, x_max):
     return pop
 
 
-def run(r, rng, args, prm):
+def run(r, rng, args, prm, strength):
     """One replicate. Returns (records, starting population, final population); records is a list of
     populations (full) or of summary dicts."""
     pop = start_population(rng, args.start, args.start_sd, args.start_rho, args.pop_size, X_MAX)
@@ -125,7 +150,7 @@ def run(r, rng, args, prm):
     n_records = args.generations // args.record_every
     records, t0 = [], time.time()
     for k in range(n_records):
-        advance(rng, pop, args.record_every, prm["b1"], prm["b2"], prm["p"], prm["q"], args.K,
+        advance(rng, pop, args.record_every, prm["b1"], prm["b2"], prm["p"], prm["q"], RULES[args.rule], strength,
                 args.mutation_prob, args.mutation_std, args.rho, X_MAX)
         records.append(pop.astype(np.float32) if args.record == "full" else summarise(pop, X_MAX, u_edges, v_edges))
         if (k + 1) % max(1, n_records // 10) == 0 or k + 1 == n_records:
@@ -146,8 +171,9 @@ def parse_args():
     ap.add_argument("--mutation-prob", type=float, default=MUTATION_PROB)
     ap.add_argument("--mutation-std", type=float, default=MUTATION_STD)
     ap.add_argument("--rho", type=float, default=0.0, help="correlation of the two goods' mutation steps")
-    ap.add_argument("--K", type=float, default=K, help="selection strength: copy with probability "
-                                                       "1 / (1 + exp(-K (P_j - P_i)))")
+    ap.add_argument("--rule", choices=RULES, default="fermi", help="copying rule: fermi, doebeli or linear")
+    ap.add_argument("--K", type=float, help=f"fermi only: selection strength, copy with probability "
+                                            f"1 / (1 + exp(-K (P_j - P_i))) (default {K:g})")
     ap.add_argument("--pop-size", type=int, default=POP_SIZE)
     ap.add_argument("--record-every", type=int, default=RECORD_EVERY, help="units of time between records")
     ap.add_argument("--record", choices=("full", "summary"), default="full",
@@ -158,6 +184,10 @@ def parse_args():
     ap.add_argument("--out", default="individual_sim.npz")
     args = ap.parse_args()
 
+    if args.K is not None and args.rule != "fermi":
+        raise SystemExit(f"--K applies to --rule fermi only; --rule {args.rule} uses 1 / alpha, set by the payoffs")
+    if args.rule == "fermi" and args.K is None:
+        args.K = K
     for flag in ("rho", "start_rho"):
         if not -1 <= getattr(args, flag) <= 1:
             raise SystemExit(f"--{flag.replace('_', '-')} must be between -1 and 1, got {getattr(args, flag):g}")
@@ -182,12 +212,16 @@ def main():
     prm = {name: getattr(args, name) for name in ("b1", "b2", "p", "q")}
     R = args.replicates
     rngs = [np.random.default_rng(s) for s in np.random.SeedSequence(args.seed).spawn(R)]
-    print("params:", prm, f"K: {args.K:g}, rho: {args.rho:g}")
+    alpha = np.nan if args.rule == "fermi" else payoff_range(prm, X_MAX)
+    strength = args.K if args.rule == "fermi" else 1 / alpha
+    K_saved = args.K if args.rule == "fermi" else np.nan
+    print("params:", prm, f"rho: {args.rho:g}")
+    print(f"rule: {args.rule}, strength {strength:g}" + ("" if args.rule == "fermi" else f" (1 / alpha, alpha = {alpha:.6g})"))
     print(f"{R} replicate(s) of {args.generations} units of time, N = {args.pop_size}, {args.workers} worker(s)")
 
     t0 = time.time()
     with ThreadPoolExecutor(args.workers) as pool:
-        runs = list(pool.map(lambda r: run(r, rngs[r], args, prm), range(R)))
+        runs = list(pool.map(lambda r: run(r, rngs[r], args, prm, strength), range(R)))
     print(f"{time.time() - t0:.1f} s")
 
     squeeze = (lambda a: a[0]) if R == 1 else (lambda a: a)               # one replicate: no replicate axis
@@ -200,7 +234,7 @@ def main():
     final = squeeze(np.array([p for _, _, p in runs], np.float32))
     u_edges, v_edges = hist_edges(X_MAX)
     np.savez(args.out, **data, pop0=pop0, final=final, record_every=args.record_every, x_max=X_MAX, rho=args.rho,
-             K=args.K, **prm, generations=args.generations, start=np.array(args.start), start_sd=args.start_sd,
+             rule=args.rule, K=K_saved, alpha=alpha, **prm, generations=args.generations, start=np.array(args.start), start_sd=args.start_sd,
              start_rho=args.start_rho, mutation_prob=args.mutation_prob, mutation_std=args.mutation_std,
              pop_size=args.pop_size, replicates=R, record=args.record, seed=args.seed, u_edges=u_edges,
              v_edges=v_edges)

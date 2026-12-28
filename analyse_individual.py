@@ -89,7 +89,7 @@ def summary_figure(d, gen, filename, threshold):
     for ax in axes[-1]:
         ax.set_xlabel("Time (updates / N)")
     fig.suptitle(f"{os.path.basename(filename)}: b1' = {float(d['b1']):.3g}, b2' = {float(d['b2']):.3g}, "
-                 f"p = {float(d['p']):g}, q = {float(d['q']):g}, rho = {float(d['rho']):g}")
+                 f"p = {float(d['p']):g}, q = {float(d['q']):g}, rho = {float(d['rho']):g}, {regimes.rule(d)}")
     fig.tight_layout()
     fig.savefig(filename)
     plt.close(fig)
