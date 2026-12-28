@@ -43,6 +43,7 @@ def parse_args():
     ap.add_argument("--replicates", type=int, default=3)
     ap.add_argument("--batch", type=int, default=2000, help="runs advanced together (lower it if memory runs out)")
     ap.add_argument("--mutation-std", type=float, default=oss_id.Settings.sigma)
+    ap.add_argument("--K", type=float, default=oss_id.Settings.K, help="strength of selection in the Fermi rule")
     ap.add_argument("--seed", type=int, default=0)
     return vars(ap.parse_args())
 
@@ -75,11 +76,11 @@ def main():
     else:
         raise SystemExit(f"sweep {sweep.name!r} has no single start: give --start X1,X2")
 
-    s = oss_id.Settings(sigma=args["mutation_std"], z_max=model.settings["x_max"])
+    s = oss_id.Settings(sigma=args["mutation_std"], z_max=model.settings["x_max"], K=args["K"])
     n, R, out = args["n"], args["replicates"], args["out"]
     os.makedirs(out, exist_ok=True)
     check_settings(out, dict(algorithm="oss_id", model=model.tag, **sweeps.describe(sweep, n), start=list(start), replicates=R,
-                             batch=args["batch"], mutation_std=s.sigma, seed=args["seed"]))
+                             batch=args["batch"], mutation_std=s.sigma, K=s.K, seed=args["seed"]))
 
     shape, _, prm = sweeps.layout(sweep, n, 1)
     shape = shape[1:] + (R,)                                       # (panel a, panel b, row, column, replicate)

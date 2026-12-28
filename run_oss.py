@@ -30,8 +30,9 @@ def parse_args():
         ap.add_argument(f"--{name}", type=float, required=True)
     ap.add_argument("--start", type=float, nargs=2, required=True, metavar=("X1", "X2"))
     ap.add_argument("--mutation-std", type=float, default=oss_id.Settings.sigma)
-    ap.add_argument("--mu", type=float, default=oss_id.Settings.mu, help="mutation probability per birth")
+    ap.add_argument("--mu", type=float, default=oss_id.Settings.mu, help="mutation probability per update")
     ap.add_argument("--n", type=int, default=oss_id.Settings.n, help="population size")
+    ap.add_argument("--K", type=float, default=oss_id.Settings.K, help="strength of selection in the Fermi rule")
     ap.add_argument("--replicates", type=int, default=1)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="oss.npz")
@@ -41,7 +42,7 @@ def parse_args():
 def main():
     args = parse_args()
     model = make_model("quadratic", flat_benefit=args.flat_benefit)
-    s = oss_id.Settings(sigma=args.mutation_std, mu=args.mu, n=args.n, z_max=model.settings["x_max"])
+    s = oss_id.Settings(sigma=args.mutation_std, mu=args.mu, n=args.n, z_max=model.settings["x_max"], K=args.K)
     R = args.replicates
     prm = {name: np.full(R, getattr(args, name)) for name in ("b1", "b2", "p", "q")}
     keys = jax.vmap(lambda r: jax.random.fold_in(jax.random.key(args.seed), r))(np.arange(R))

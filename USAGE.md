@@ -219,7 +219,7 @@ coop/
     models.py             payoff models and their checks
     sweeps.py             parameter sweeps
     engine.py             the adaptive dynamics (Settings, simulate)
-    oss_id.py             the oligomorphic stochastic simulation after Ito & Dieckmann 2007 (Settings, simulate)
+    oss_id.py             the oligomorphic stochastic simulation: Ito & Dieckmann 2007's algorithm, Fermi-rule invasion probability (Settings, simulate)
     groups.py             groups of strains and the outcome labels (classify), for the OSS
     replicator.py         shares of coexisting groups: equal payoffs, and the replicator equation run until it settles (Diffrax)
   analysis/               reading files, measures and figures (numpy and matplotlib only)
