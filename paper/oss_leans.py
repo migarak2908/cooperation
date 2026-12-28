@@ -19,6 +19,7 @@ import csv
 import json
 import os
 import sys
+import threading
 import time
 from collections import Counter
 
@@ -40,6 +41,7 @@ EXTRA = [(t, b) for t in (207.5, 212.5, 217.5, 222.5) for b in (0.8, 0.9)]      
 REPLICATES = 10
 SEED = 0
 BATCH = 1000                                        # runs per batch
+HEARTBEAT = 15                                      # seconds between "still working" lines
 FIELDS = ["theta", "b2", "p", "q", "b1", "start", "replicate", "outcome", "reason", "groups"]
 
 
@@ -52,6 +54,25 @@ def outcome(label, groups):
 
 def clock(seconds):
     return f"{int(seconds // 3600)}:{int(seconds % 3600 // 60):02d}:{int(seconds % 60):02d}"
+
+
+def start_heartbeat(t0):
+    """Print a line every HEARTBEAT seconds: time elapsed and how often shares have been settled so far (0 while
+    the code compiles)."""
+    count, original = [0], oss_id.settle_joined
+
+    def counted(*args):
+        count[0] += 1
+        return original(*args)
+
+    def beat():
+        while True:
+            time.sleep(HEARTBEAT)
+            doing = f"shares settled {count[0]} times" if count[0] else "compiling, or before the first new strain"
+            print(f"    ... working, elapsed {clock(time.time() - t0)}, {doing}", flush=True)
+
+    oss_id.settle_joined = counted
+    threading.Thread(target=beat, daemon=True).start()
 
 
 def main():
@@ -83,6 +104,7 @@ def main():
           f"{len(jobs) - len(todo)} already done, {len(todo)} to run", flush=True)
 
     root, t0 = jax.random.key(SEED), time.time()
+    start_heartbeat(t0)
     batches = [todo[k:k + args.batch] for k in range(0, len(todo), args.batch)]
     finished = 0
     for n, batch in enumerate(batches, 1):
