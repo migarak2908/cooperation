@@ -87,7 +87,7 @@ def summary_figure(d, gen, filename, threshold):
     axes[0, 2].legend(fontsize=7)
     axes[0, 3].legend(fontsize=7)
     for ax in axes[-1]:
-        ax.set_xlabel("generation")
+        ax.set_xlabel("Time (updates / N)")
     fig.suptitle(f"{os.path.basename(filename)}: b1' = {float(d['b1']):.3g}, b2' = {float(d['b2']):.3g}, "
                  f"p = {float(d['p']):g}, q = {float(d['q']):g}, rho = {float(d['rho']):g}")
     fig.tight_layout()

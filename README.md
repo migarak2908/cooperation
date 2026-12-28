@@ -73,10 +73,10 @@ python analyse_individual.py sim.npz                                            
 | Path | What it holds |
 |---|---|
 | `run_simulation.py` | runs the adaptive dynamics for a model over a sweep and saves the final state of every run |
-| `run_individual_sim.py` | the individual-based simulation |
+| `run_individual_sim.py` | the individual-based simulation: one update at a time (Fermi rule), in Numba; replicates in parallel threads |
 | `run_oss.py` | the oligomorphic stochastic simulation (`coop/sim/oss.py`): a few strains at their equilibrium, invaded one mutant at a time |
 | `run_oss_sweep.py` | the OSS over any sweep in `coop/sim/sweeps.py` (e.g. `p_q_near_one`), R replicates per cell, saved per batch so a disconnected run resumes |
-| `analyse_individual.py` | figures from individual-based files (population over generations, video, pilot summaries) |
+| `analyse_individual.py` | figures from individual-based files (population over time, video, pilot summaries) |
 | `coop/sim/models.py` | payoff models (quadratic, exponential) and their options |
 | `coop/sim/sweeps.py` | parameter sweeps: which parameters are panels and which form the grid |
 | `coop/sim/engine.py` | the adaptive dynamics, for any model and sweep |
@@ -84,6 +84,7 @@ python analyse_individual.py sim.npz                                            
 | `coop/analysis/results.py` | saving and loading results files |
 | `coop/analysis/specialisation.py` | how specialised runs end up, and what their groups split into |
 | `coop/analysis/individual.py` | loading individual-based files, and their population plot and video |
+| `tests/ibs_takeoff.py` | checks the individual-based update rule against a single mutant's take-off probability |
 | `paper/` | the paper's figures and the runs behind them; shared settings in `style.py` |
 | `archive/` | code no longer in use: the full earlier analysis, the trajectory figures, one-good scripts |
 

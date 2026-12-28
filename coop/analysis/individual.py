@@ -51,7 +51,7 @@ def plot_population(history, record_every, x_max, filename, bins=100, caption=No
         ax.imshow(image, origin="lower", extent=extent, aspect="auto", interpolation="nearest")
     if x_star is not None:
         ax.axhline(x_star, color="k", ls=":", lw=0.8, label="x*")
-    ax.set(xlim=extent[:2], xlabel="generation", ylabel="investment")
+    ax.set(xlim=extent[:2], xlabel="Time (updates / N)", ylabel="investment")
     if caption:
         ax.set_title("\n".join(caption), loc="left", fontsize=8)
     ax.spines[["top", "right"]].set_visible(False)
@@ -87,7 +87,7 @@ def population_video(history, record_every, x_max, filename, fps=25, caption=Non
     def frame(k):
         dots.set_offsets(history[k])
         dots.set_array(lean(history[k]))
-        counter.set_text(f"generation {k * record_every}")
+        counter.set_text(f"time {k * record_every} (updates / N)")
 
     FuncAnimation(fig, frame, frames=len(history)).save(filename, fps=fps, dpi=120)
     plt.close(fig)

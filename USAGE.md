@@ -4,14 +4,14 @@ There are two simulations, each saving a `.npz` file that the analysis scripts r
 
 1. **`run_simulation.py`**: the adaptive dynamics (groups following the selection gradient, splitting
    where selection is disruptive) for a payoff model over a parameter sweep. Saves `results_<tag>.npz`.
-2. **`run_individual_sim.py`**: an individual-based simulation of one parameter point. Saves the
-   population (in full, or as summaries).
+2. **`run_individual_sim.py`**: an individual-based simulation of one parameter point, one update at a
+   time in Numba on the CPU. Saves the population (in full, or as summaries).
 
 The analysis needs no JAX, so a file made on Colab can be analysed locally.
 
 ## Setup
 
-Locally: `pip install jax diffrax numpy scipy matplotlib`, then run from the repo folder. Diffrax solves the
+Locally: `pip install jax diffrax numba numpy scipy matplotlib`, then run from the repo folder. Diffrax solves the
 replicator equation for the engine's group shares; on Colab add `!pip install diffrax` before the first run.
 
 On Colab: Runtime → Change runtime type → T4 GPU, then
@@ -104,14 +104,22 @@ Read it with `coop.analysis.results.load(name)`, and measure how specialised the
 
 ## run_individual_sim.py
 
-A population of `POP_SIZE` individuals, each with two traits (its investment in each good). Each
-generation every individual is replaced once: it copies a randomly chosen other individual with
-probability w = clip(K (P_y − P_x) / α, 0, 1), where each payoff comes from one interaction with a
-random partner (never itself), α is the payoff range and K the selection strength (`--selection`,
-default 1). With probability `MUTATION_PROB` the offspring mutates, both traits in one event: steps
-σ z1 and σ (ρ z1 + √(1−ρ²) z2), z1, z2 standard normal, so each trait gets sd σ and the two steps have
-correlation ρ (`--rho`). ρ > 0 favours changes in total investment, ρ < 0 in allocation. The payoff is
-the quadratic model with the flat benefit. Settings are at the top of the script.
+A population of `POP_SIZE` individuals, each with two traits (its investment in each good), updated
+one at a time in Numba. One update: a focal individual i, picked uniformly at random, gets payoff P_i
+from one interaction with a random partner (never itself); another random individual j gets P_j from its
+own random partner; i takes j's whole strategy with probability 1 / (1 + exp(−K (P_j − P_i))) (the Fermi
+rule, K = `--K`). Whether or not it copied, with probability `MUTATION_PROB` both of i's traits mutate in
+one event: steps σ z1 and σ (ρ z1 + √(1−ρ²) z2), z1, z2 standard normal, so each trait gets sd σ and the
+two steps have correlation ρ (`--rho`); ρ > 0 favours changes in total investment, ρ < 0 in allocation.
+Traits are clipped to [0, `X_MAX`]. Time is updates / N, so each individual is updated once per unit of
+time on average. This follows Doebeli, Hauert & Killingback (2004), except for the two goods and the
+Fermi rule, under which a lower payoff can also be copied. The payoff is the quadratic model with the
+flat benefit. Settings are at the top of the script.
+
+Replicates run in parallel threads (`--workers`), each with its own random generator from the seed, so
+the output does not depend on the number of workers. One run of 75,000 units at N = 10,000 takes about
+3 minutes on one core. `tests/ibs_takeoff.py` checks the update rule against the take-off probability of
+a single mutant.
 
 ```
 python run_individual_sim.py                                     # individual_sim.npz
@@ -121,16 +129,16 @@ python run_individual_sim.py --b1 1.1 --b2 0.8 --p 0.5 --q 0.6 --replicates 3 --
 | Flag | Default | Effect |
 |---|---|---|
 | `--b1`, `--b2`, `--p`, `--q` | 7/4.6, 1.5, 0.98, 0.984 | payoff parameters |
-| `--selection` | 1 | selection strength K |
-| `--generations` | 75,000 | |
+| `--K` | 5 | selection strength of the Fermi rule |
+| `--generations` | 75,000 | units of time; one is N updates |
 | `--start X1 X2` | 0.1 0.4 | every individual's starting traits |
 | `--start-sd`, `--start-rho` | 0, 0 | start each individual at `--start` plus normal deviations (sd, correlation), clipped to [0, `X_MAX`] |
 | `--mutation-prob`, `--mutation-std`, `--rho` | 0.01, 0.005, 0 | mutation |
 | `--pop-size` | 10,000 | |
-| `--update-fraction` | 0.01 | share of the population updated at once (the batch must divide the population) |
-| `--record-every` | 100 | generations between records |
+| `--record-every` | 100 | units of time between records |
 | `--record` | `full` | `full`: the whole population every record; `summary`: per record `mean_u`, `mean_v`, `var_u`, `var_v`, `cov_uv` (u = (x1 + x2)/√2 total, v = (x1 − x2)/√2 allocation), `n_zero`, `n_max` (individuals at 0 and `X_MAX`, per good) and 50-bin histograms `hist_u`, `hist_v` |
-| `--replicates` | 1 | independent runs in parallel; arrays get a leading replicate axis when > 1 |
+| `--replicates` | 1 | independent runs; arrays get a leading replicate axis when > 1 |
+| `--workers` | CPU cores | replicates run at once |
 | `--seed`, `--out` | 0, `individual_sim.npz` | |
 
 The file always has `pop0`, `final` (the last population, in full) and every setting. With
@@ -142,7 +150,7 @@ The file always has `pop0`, `final` (the last population, in full) and every set
 python analyse_individual.py FILE.npz [...] [--out-dir DIR] [--replicate R] [--video [--fps 25]]
 ```
 
-- `--record full` files: `<name>.png`, each good's investment distribution across generations (good 1
+- `--record full` files: `<name>.png`, each good's investment distribution over time (good 1
   blue, good 2 red, shading the square root of the share), for replicate `--replicate` (default 0).
   `--video` also makes `<name>.mp4`: every individual in the (x1, x2) plane, coloured by lean, one frame
   per record (needs ffmpeg, which Colab has).
@@ -191,7 +199,7 @@ widths, `letter()` for panel labels):
 
 ```
 run_simulation.py         adaptive dynamics over a sweep -> results_<tag>.npz
-run_individual_sim.py     individual-based simulation -> .npz
+run_individual_sim.py     individual-based simulation (Numba) -> .npz
 run_oss.py                oligomorphic stochastic simulation (coop/sim/oss_id.py), one parameter set -> .npz
 run_oss_sweep.py          the OSS over a sweep (like run_simulation.py), batched and resumable -> DIR/oss.npz
 analyse_individual.py     figures from individual-based files
@@ -209,5 +217,6 @@ coop/
     individual.py         loading individual-based files; population plot and video
     regimes.py            what theory expects of an individual-based run (its caption)
 paper/                    the paper's figures and the runs behind them (style.py: shared settings)
+tests/ibs_takeoff.py      checks run_individual_sim.py against a single mutant's take-off probability
 archive/                  code no longer in use (see archive/README.md)
 ```
